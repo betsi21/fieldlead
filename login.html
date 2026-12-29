@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f5f6f2">
+<title>Betsy's CRM — Sign in</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="login-wrap">
+  <div class="login-card">
+    <div class="logo" style="margin:0 auto 14px">BC</div>
+    <h1 style="text-align:center;font-size:20px;margin:0 0 4px">Betsy's CRM</h1>
+    <p style="text-align:center;color:var(--muted);font-size:12px;margin:0 0 20px">Sign in with your authorized team account</p>
+    <form id="loginForm" style="display:grid;gap:12px">
+      <div class="field"><label for="loginEmail">Email</label><input id="loginEmail" type="email" required autocomplete="username" placeholder="you@example.com"></div>
+      <div class="field"><label for="loginPassword">Password</label><input id="loginPassword" type="password" required autocomplete="current-password" placeholder="••••••••"></div>
+      <button type="submit" class="btn primary" id="loginBtn" style="width:100%">Sign in</button>
+      <div class="notice" id="loginError" role="alert" style="color:#a33b32;min-height:1em"></div>
+    </form>
+    <p style="text-align:center;color:var(--muted);font-size:11px;margin:14px 0 0">Authorized accounts only — contact your admin for access.</p>
+  </div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="javascript/db.js"></script>
+<script src="javascript/login.js"></script>
+</body>
+</html>
