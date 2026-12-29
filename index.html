@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f5f6f2">
+<title>FieldLead CRM</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="app">
+<header class="topbar">
+  <div class="brand"><div class="logo">FL</div><div><h1>FieldLead</h1><p>Building visits · Addis Ababa</p></div></div>
+  <div class="top-actions">
+    <button class="btn" id="exportBtn">Export backup</button>
+    <button class="btn" id="importBtn">Import backup</button>
+    <button class="btn primary" id="addBtn">＋ Add lead</button>
+    <input type="file" id="importFile" accept=".json,application/json" class="hidden">
+  </div>
+</header>
+
+<section class="stats" aria-label="Lead summary">
+  <div class="stat"><div class="label">Buildings visited</div><div class="value" id="statTotal">0</div><small>All recorded visits</small></div>
+  <div class="stat"><div class="label">High-priority leads</div><div class="value" id="statHigh">0</div><small>Your strongest prospects</small></div>
+  <div class="stat"><div class="label">Follow-ups due</div><div class="value" id="statDue">0</div><small>Today or overdue</small></div>
+  <div class="stat"><div class="label">Interested leads</div><div class="value" id="statInterested">0</div><small>Marked interested</small></div>
+</section>
+
+
+
+<section class="section" id="dueSection">
+  <div class="section-head"><div><h2>Follow-ups today</h2><p>Keep the next conversation moving.</p></div><span class="chip" id="dueCount">0 due</span></div>
+  <div class="due-list" id="dueList"><div class="empty">No follow-ups due today. Nice and clear.</div></div>
+</section>
+
+<section class="section">
+  <div class="section-head"><div><h2>Lead pipeline</h2><p>Priority first, then the soonest follow-up.</p></div><button class="btn primary" id="addBtn2">＋ Add lead</button></div>
+  <div class="toolbar">
+    <input id="search" type="search" placeholder="Search building or contact…" aria-label="Search building or contact">
+    <select id="filterPriority" aria-label="Filter by priority"><option value="">All priorities</option><option>High</option><option>Medium</option><option>Low</option></select>
+    <select id="filterInterest" aria-label="Filter by interest"><option value="">All interest levels</option><option>Interested</option><option>Maybe</option><option>Not interested</option></select>
+    <select id="filterStep" aria-label="Filter by next step"><option value="">All next steps</option><option>Phone call</option><option>In-person meeting</option><option>Demo day</option><option>Wait for them to call</option></select>
+  </div>
+  <div class="pipeline-wrap" id="leadListWrap">
+    <div class="table-scroll"><table class="pipeline-table" aria-label="Lead pipeline">
+      <thead><tr>
+        <th>Priority</th><th>Building name</th><th>Building type</th><th>Area / location</th>
+        <th>Contact person</th><th>Follow-up activity</th><th>Next step</th>
+        <th>Card received</th><th>Card given</th><th>Interest</th><th>Actions</th>
+      </tr></thead>
+      <tbody id="leadTableBody"><tr><td colspan="11" class="table-empty">No leads yet. Add your first building visit to get started.</td></tr></tbody>
+    </table></div>
+    <div class="pagination" id="pagination">
+      <span class="page-info" id="pageInfo">Showing 0 leads</span>
+      <div class="page-controls"><button class="btn" id="prevPage" disabled>Previous</button><span class="page-number" id="pageNumber">Page 1 of 1</span><button class="btn" id="nextPage" disabled>Next</button></div>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="section-head"><div><h2>Daily sales report</h2><p>Readable on screen, exportable for Excel or Google Sheets.</p></div></div>
+  <div class="report-controls">
+    <div class="field"><label for="reportDate">Visit date</label><input type="date" id="reportDate"></div>
+    <button class="btn primary" id="generateReport">Generate report</button>
+    <button class="btn" id="copyReport" disabled>Copy summary</button>
+    <button class="btn soft" id="downloadDetailsCsv" disabled>Download visit CSV</button>
+    <button class="btn" id="downloadSummaryCsv" disabled>Download summary CSV</button>
+  </div>
+  <div style="padding:0 16px 16px"><div id="reportOutput" class="report-output">Choose a date and generate your daily sales report.</div></div>
+</section>
+<div class="footer">FieldLead stores records in this browser on this device. Export backups regularly.</div>
+</div>
+
+<div class="modal-backdrop hidden" id="leadModal">
+ <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+  <div class="modal-head"><h2 id="modalTitle">Add lead</h2><button class="icon-btn" id="closeModal" aria-label="Close">✕</button></div>
+  <div class="modal-body">
+   <form id="leadForm">
+    <input type="hidden" id="leadId">
+    <div class="form-grid">
+     <div class="field"><label for="building">Building name *</label><input id="building" required placeholder="e.g. Bole Business Center"></div>
+     <div class="field"><label for="area">Area or location</label><input id="area" placeholder="e.g. Bole, Addis Ababa"></div>
+     <div class="field"><label for="buildingType">Building type</label><select id="buildingType"><option value="">Select type</option><option>Commercial</option><option>Residential</option><option>Mixed</option></select></div>
+     <div class="field"><label for="contact">Contact person's name</label><input id="contact" placeholder="Name"></div>
+     <div class="field"><label for="role">Contact person's role</label><select id="role"><option value="">Select role</option><option>Receptionist</option><option>Manager</option><option>Administrator</option><option>Tenant</option><option>Agent</option><option>Other</option></select></div>
+     <div class="field"><label for="phone">Phone number</label><input id="phone" type="tel" inputmode="tel" placeholder="+251…"></div>
+     <div class="field"><label for="cardReceived">Card received from them?</label><select id="cardReceived"><option value="">Not recorded</option><option>Yes</option><option>No</option></select></div>
+     <div class="field"><label for="cardsGiven">Which card did you give?</label><select id="cardsGiven"><option value="">Select</option><option>Kabana</option><option>Manova</option><option>Both</option><option>None</option></select></div>
+     <div class="field"><label for="existingSystem">Existing system (optional)</label><input id="existingSystem" placeholder="System or process they use"></div>
+     <div class="field"><label for="interest">Interest level</label><select id="interest"><option value="">Select</option><option>Interested</option><option>Maybe</option><option>Not interested</option></select></div>
+     <div class="field"><label for="priority">Your priority</label><select id="priority"><option>Medium</option><option>High</option><option>Low</option></select><small>Set this based on ideal-client fit.</small></div>
+     <div class="field"><label for="nextStep">Next step</label><select id="nextStep"><option value="">Select next step</option><option>Phone call</option><option>In-person meeting</option><option>Demo day</option><option>Wait for them to call</option></select></div>
+     <div class="field"><label for="followUp">Follow-up date and time</label><input id="followUp" type="datetime-local"></div>
+     <div class="field full"><label for="response">Their response</label><textarea id="response" rows="2" placeholder="What did they say? Keep it short and specific."></textarea></div>
+     <div class="field full"><label for="notes">Notes</label><textarea id="notes" rows="3" placeholder="Context, needs, decision process, other details…"></textarea></div>
+    </div>
+    <div class="form-actions"><button type="button" class="btn" id="cancelForm">Cancel</button><button type="submit" class="btn primary" id="saveLead">Save lead</button></div>
+    <div class="notice">Only the building name is required. Save partial details now and fill in the rest later.</div>
+   </form>
+  </div>
+ </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<script src="js/script.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="cloud.js"></script>
+</body>
+</html>
