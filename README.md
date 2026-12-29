@@ -1,21 +1,30 @@
-# FieldLead CRM
+# FieldLead CRM (Betselot FieldDesk)
 
-A single-page CRM for tracking building visits and sales leads in Addis Ababa.
-Records are stored locally in the browser (`localStorage`) with optional cloud
-sync to a private Supabase database.
+A multi-page CRM for tracking building visits, sales leads, calls, and
+meetings in Addis Ababa. Records are stored locally in the browser
+(`localStorage`) with optional cloud sync to a private Supabase database.
+Deployed on Vercel, connected to GitHub.
 
 ## File structure
 
 ```
-index.html      Markup only — links to the CSS and JS files
-css/style.css   All styles, including responsive media queries
-js/script.js    Core app logic: leads CRUD, filters, pagination, modal, reports
-cloud.js        Supabase cloud sync (requires internet + sign-in)
-README.md       This file
+index.html              Main dashboard (landing page)
+field-leads.html        Field Lead Collection app (pipeline, reports, sync)
+calls.html              Call Management (placeholder — later stage)
+meetings.html           Meetings & Visits (placeholder — later stage)
+css/style.css           All styles, including responsive media queries
+javascript/script.js    Lead app logic: CRUD, filters, pagination, modal, reports
+javascript/cloud.js     Supabase cloud sync (loaded only on field-leads.html)
+README.md               This file
 ```
 
-Script load order matters: `js/script.js` → Supabase CDN → `cloud.js`.
-`cloud.js` depends on the app having already initialized.
+All pages share the same top navigation: Dashboard · Field Leads · Calls ·
+Meetings & Visits. The active page is highlighted.
+
+Script load order on `field-leads.html` matters:
+`javascript/script.js` → Supabase CDN → `javascript/cloud.js`.
+`cloud.js` requires `#leadModal` and `.footer`, so it is intentionally not
+loaded on the other pages.
 
 ## Running locally
 
@@ -24,13 +33,15 @@ No build step or dependencies are required.
 - Easiest: open `index.html` directly in a browser.
 - Or serve the folder statically, e.g. `npx serve .` or VS Code Live Server.
 
-## Features
+## Features (current stage)
 
-- Lead pipeline table with search, priority/interest/next-step filters, and pagination
-- Add/edit/delete leads via modal form (only building name required)
-- Follow-up due list (today / overdue highlighting)
+- Shared navigation across all four pages; dashboard is the landing page
+- Dashboard with placeholder stat cards (buildings, calls, follow-ups,
+  meetings — populated in a later stage)
+- Field leads: pipeline table with search/filters/pagination, add/edit/
+  view/delete with undo, follow-up due list
 - Daily sales report with on-screen summary and CSV exports
 - JSON backup export/import
-- Optional Supabase sync across devices (sign-in required)
+- Supabase sync across devices (sign-in required, field-leads page only)
 
 Data lives in this browser on this device — export backups regularly.
