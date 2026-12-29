@@ -17,6 +17,7 @@
     });
     btn.disabled = false; btn.textContent = 'Sign in';
     if (error) { err.textContent = 'Incorrect email or password.'; return; }
+    window.Betsy.clearCaches(); // fresh account → drop previous user's caches
     location.href = next;
   });
   // already signed in → go straight in

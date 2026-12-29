@@ -4,7 +4,23 @@
 window.Betsy = (() => {
   const URL_ = 'https://xnbxcpofatgydhymagin.supabase.co';
   const PUBLIC_KEY = 'sb_publishable_bi3QTDUjGQ4E6roQu87RzA_T0VZeQLv';
-  const db = window.supabase ? window.supabase.createClient(URL_, PUBLIC_KEY) : null;
+  const db = window.supabase ? window.supabase.createClient(URL_, PUBLIC_KEY, {
+    auth: {
+      // sessionStorage: session survives page loads within this tab but is
+      // destroyed when the tab/browser closes — no silent re-login later.
+      storage: window.sessionStorage,
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: false
+    }
+  }) : null;
+  // One-time cleanup: sessions stored by the previous localStorage config are
+  // ignored now, but the stale credential should not linger on disk.
+  try {
+    Object.keys(localStorage)
+      .filter(k => k.indexOf('sb-') === 0 && k.indexOf('-auth-token') > 0)
+      .forEach(k => localStorage.removeItem(k));
+  } catch (e) { }
   let user = null;
   const authListeners = [];
   const ready = db ? db.auth.getSession().then(({ data }) => { user = data.session?.user || null; }) : Promise.resolve();
@@ -31,11 +47,24 @@ window.Betsy = (() => {
     });
   }
 
+  // Removes per-session UI caches (call targets, daily-queue cache, last-user
+  // marker). Deliberately does NOT touch 'fieldlead.*' keys — those hold the
+  // primary Field Leads store and cloud-sync baselines, which are shared team
+  // data, not per-account caches.
+  function clearCaches() {
+    try {
+      Object.keys(localStorage)
+        .filter(k => k.indexOf('betsy.') === 0)
+        .forEach(k => localStorage.removeItem(k));
+    } catch (e) { }
+  }
+
   return {
     db,
     get user() { return user; },
     ready,
     onAuth(fn) { authListeners.push(fn); },
+    clearCaches,
     async requireAuth() {
       await ready;
       if (user) return user;
