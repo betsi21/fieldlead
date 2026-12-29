@@ -1,4 +1,4 @@
-# FieldLead CRM (Betselot FieldDesk)
+# Betsy's CRM (Betselot FieldDesk)
 
 A multi-page CRM for tracking building visits, sales leads, calls, and
 meetings in Addis Ababa. Records are stored locally in the browser

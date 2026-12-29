@@ -1,4 +1,4 @@
-/* FieldLead cloud sync (Supabase). Load AFTER the app script. */
+/* Betsy's CRM cloud sync (Supabase). Load AFTER the app script. */
 (() => {
   const URL_ = 'https://xnbxcpofatgydhymagin.supabase.co';
   const PUBLIC_KEY = 'sb_publishable_bi3QTDUjGQ4E6roQu87RzA_T0VZeQLv';
@@ -83,7 +83,7 @@
   function showLogin() {
     const box = document.createElement('div');
     box.className = 'modal-backdrop'; box.style.zIndex = 30;
-    box.innerHTML = '<form class="modal" style="max-width:360px;padding:22px;display:grid;gap:12px"><h2 style="margin:0">Sign in to FieldLead</h2><input type="text" placeholder="Username" required autocapitalize="none" autocomplete="username"><input type="password" placeholder="Password" required autocomplete="current-password"><button class="btn primary">Sign in</button><div class="notice" role="alert"></div></form>';
+    box.innerHTML = '<form class="modal" style="max-width:360px;padding:22px;display:grid;gap:12px"><h2 style="margin:0">Sign in to Betsy&#39;s CRM</h2><input type="text" placeholder="Username" required autocapitalize="none" autocomplete="username"><input type="password" placeholder="Password" required autocomplete="current-password"><button class="btn primary">Sign in</button><div class="notice" role="alert"></div></form>';
     document.body.appendChild(box);
     box.firstChild.onsubmit = async e => {
       e.preventDefault();
@@ -95,7 +95,7 @@
   }
 
   const footer = document.querySelector('.footer');
-  if (footer) footer.textContent = 'FieldLead syncs your records to your private cloud database.';
+  if (footer) footer.textContent = 'Betsy\'s CRM syncs your records to your private cloud database.';
   db.auth.getSession().then(({ data }) => { user = data.session?.user || null; user ? sync() : showLogin(); });
   addEventListener('online', sync);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
