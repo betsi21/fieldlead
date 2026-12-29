@@ -28,12 +28,12 @@
 <section class="stats" aria-label="Today's call progress">
   <div class="stat"><div class="label">Call attempts today</div><div class="value" id="progAttempts">0</div><small id="progAttemptsSub">Target 15 · max 20</small></div>
   <div class="stat"><div class="label">Meaningful conversations</div><div class="value" id="progMeaningful">0</div><small id="progMeaningfulSub">Target 3</small></div>
-  <div class="stat"><div class="label">In calling queue</div><div class="value" id="queueTotal">0</div><small>Contacts due for calls</small></div>
+  <div class="stat"><div class="label">Daily queue</div><div class="value" id="queueTotal">0/15</div><small>Contacts selected today</small></div>
   <div class="stat"><div class="label">Field verifications</div><div class="value" id="verifyTotal">0</div><small>Need an in-person check</small></div>
 </section>
 
 <section class="section">
-  <div class="section-head"><div><h2>Daily calling queue</h2><p>Callbacks first, then high priority, follow-ups, new contacts and retries.</p></div><button class="btn" id="btnTargets">Targets</button></div>
+  <div class="section-head"><div><h2>Daily Queue</h2><p>Your selected contacts for today — callbacks first, then priority order.</p></div><div class="queue-head-actions"><span class="chip" id="queueProgress">0 / 15</span><button class="btn" id="btnViewAll">View all contacts</button><button class="btn" id="btnTargets">Targets</button></div></div>
   <div class="toolbar calls-toolbar">
     <input id="fltSearch" type="search" placeholder="Search building, contact or phone…" aria-label="Search contacts">
     <select id="fltQueue" aria-label="Queue filter">
@@ -54,7 +54,7 @@
   <div class="queue-list" id="queueList"><div class="empty">Loading calling queue…</div></div>
 </section>
 
-<section class="section">
+<section class="section hidden" id="allContactsSection">
   <div class="section-head"><div><h2>All contacts</h2><p>Everyone in the calling database — edit details or review history.</p></div><span class="chip" id="contactCount">0 contacts</span></div>
   <div class="table-scroll"><table class="pipeline-table" aria-label="All contacts">
     <thead><tr>
@@ -179,6 +179,7 @@
      <div class="field"><label for="tgtAttempts">Call attempts per day</label><input id="tgtAttempts" type="number" min="1" max="200"></div>
      <div class="field"><label for="tgtMax">Maximum attempts per day</label><input id="tgtMax" type="number" min="1" max="300"></div>
      <div class="field"><label for="tgtMeaningful">Meaningful conversations per day</label><input id="tgtMeaningful" type="number" min="1" max="100"></div>
+     <div class="field"><label for="tgtQueue">Contacts in daily queue (10–20)</label><input id="tgtQueue" type="number" min="10" max="20"></div>
     </div>
     <div class="notice">Targets are adjustable as your routine improves. Meeting bookings are tracked separately and do not count toward call targets.</div>
     <div class="form-actions"><button type="button" class="btn" id="cancelTargets">Cancel</button><button type="submit" class="btn primary">Save targets</button></div>

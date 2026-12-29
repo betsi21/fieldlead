@@ -74,6 +74,108 @@ async function loadSharedTargets() {
   } catch (e) { /* keep local */ }
 }
 
+/* ---------- daily queue (per-user, persisted in app_settings) ---------- */
+const QUEUE_MAX = 20;
+let dailyQueue = { date: '', target: 15, ids: [], dismissed: [] };
+let queueLoaded = false;
+const queueKey = () => 'daily_queue.' + (window.Betsy.user ? window.Betsy.user.id : 'anon');
+const clampQueueTarget = v => Math.min(QUEUE_MAX, Math.max(10, +v || 15));
+async function loadDailyQueue() {
+  if (queueLoaded) return;
+  queueLoaded = true;
+  try {
+    const { data } = await db.from('app_settings').select('value').eq('key', queueKey()).maybeSingle();
+    if (data && data.value) dailyQueue = { date: '', target: 15, ids: [], dismissed: [], ...data.value };
+  } catch (e) { /* keep defaults */ }
+  try {
+    const local = JSON.parse(localStorage.getItem('betsy.dailyqueue.' + (window.Betsy.user ? window.Betsy.user.id : 'anon')) || 'null');
+    if (local && local.date === todayStr() && (!dailyQueue.date || local.date >= dailyQueue.date)) dailyQueue = { ...dailyQueue, ...local };
+  } catch (e) { }
+  if (!Array.isArray(dailyQueue.ids)) dailyQueue.ids = [];
+  if (!Array.isArray(dailyQueue.dismissed)) dailyQueue.dismissed = [];
+  dailyQueue.target = clampQueueTarget(dailyQueue.target);
+}
+function saveDailyQueue() {
+  dailyQueue.target = clampQueueTarget(dailyQueue.target);
+  try { localStorage.setItem('betsy.dailyqueue.' + (window.Betsy.user ? window.Betsy.user.id : 'anon'), JSON.stringify(dailyQueue)); } catch (e) { }
+  db.from('app_settings').upsert({ key: queueKey(), value: dailyQueue }, { onConflict: 'key' }).then(() => { }, () => { });
+}
+function isInterestedFollowup(c) {
+  const interested = (lastOutcome(c) || {}).outcome === 'interested' ||
+    (c.extra && c.extra.lead && c.extra.lead.interest === 'Interested');
+  return !!interested && isCallable(c) &&
+    (c.next_action === 'callback' || (c.next_action_at && new Date(c.next_action_at).getTime() <= Date.now()));
+}
+/* user's selection priority: callbacks → high → interested follow-ups →
+   other follow-ups → new → retries → field verification */
+function selectionOrder(c) {
+  const e = queueEntry(c);
+  if (!e) return null;
+  if (e.kind === 'callback') return 0;
+  if (e.rank === 1) return 1;
+  if (isInterestedFollowup(c)) return 2;
+  if (e.kind === 'followup') return 3;
+  if (e.kind === 'new') return 4;
+  if (e.kind === 'retry') return 5;
+  if (e.kind === 'verify') return 6;
+  return null;
+}
+function eligibleSorted() {
+  return contacts.map(c => ({ c, o: selectionOrder(c) })).filter(x => x.o !== null)
+    .sort((a, b) => a.o - b.o ||
+      (PRIORITY_RANK[a.c.priority] ?? 1) - (PRIORITY_RANK[b.c.priority] ?? 1) ||
+      (new Date(a.c.next_action_at || 8640000000000000) - new Date(b.c.next_action_at || 8640000000000000)) ||
+      (a.c.building_name || '').localeCompare(b.c.building_name || ''));
+}
+function carryOver(c) {
+  const e = queueEntry(c);
+  if (!e) return false;
+  return e.kind === 'callback' || e.kind === 'retry' || e.kind === 'verify' ||
+    (c.next_action_at && new Date(c.next_action_at).getTime() <= Date.now());
+}
+function fillQueue() {
+  const blocked = new Set([...(dailyQueue.dismissed || []), ...dailyQueue.ids]);
+  for (const { c } of eligibleSorted()) {
+    if (dailyQueue.ids.length >= dailyQueue.target) break;
+    if (!blocked.has(c.id)) { dailyQueue.ids.push(c.id); blocked.add(c.id); }
+  }
+}
+function refreshDailyQueue() {
+  const before = JSON.stringify(dailyQueue);
+  dailyQueue.target = clampQueueTarget(dailyQueue.target);
+  const t = todayStr();
+  if (dailyQueue.date !== t) {
+    // new day: carry forward unfinished scheduled work only
+    const carried = (dailyQueue.ids || []).filter(id => {
+      const c = contacts.find(x => x.id === id);
+      return c && carryOver(c);
+    });
+    dailyQueue = { date: t, target: clampQueueTarget(dailyQueue.target), ids: carried, dismissed: [] };
+  } else {
+    dailyQueue.ids = (dailyQueue.ids || []).filter(id => {
+      const c = contacts.find(x => x.id === id);
+      return c && selectionOrder(c) !== null && !(dailyQueue.dismissed || []).includes(id);
+    });
+  }
+  fillQueue();
+  if (JSON.stringify(dailyQueue) !== before) saveDailyQueue();
+}
+function addToQueue(id) {
+  const c = contacts.find(x => x.id === id);
+  if (!c || selectionOrder(c) === null) { toast('This contact is not eligible for calling.'); return; }
+  if (dailyQueue.ids.includes(id)) return;
+  if (dailyQueue.ids.length >= QUEUE_MAX) { toast(`Daily queue is full (${QUEUE_MAX} maximum). Remove someone first.`); return; }
+  dailyQueue.ids.push(id);
+  dailyQueue.dismissed = (dailyQueue.dismissed || []).filter(x => x !== id);
+  saveDailyQueue(); renderAll(); toast('Added to today\'s queue');
+}
+function removeFromQueue(id) {
+  if (!dailyQueue.ids.includes(id)) return;
+  dailyQueue.ids = dailyQueue.ids.filter(x => x !== id);
+  dailyQueue.dismissed = [...(dailyQueue.dismissed || []), id];
+  saveDailyQueue(); renderAll(); toast('Removed from today\'s queue');
+}
+
 /* ---------- data loading ---------- */
 async function loadAll() {
   const [c, a, m] = await Promise.all([
@@ -252,11 +354,11 @@ function isWaiting(c) { return c.next_action === 'wait' || c.status === 'waiting
 function queueEntry(c) {
   if (isWaiting(c)) return null; // waiting-for-inbound never enters the outbound queue
   if (c.status === 'field_verification') return { rank: 5, kind: 'verify' };
-  const now = Date.now();
-  const cbDue = c.next_action === 'callback' && c.next_action_at && new Date(c.next_action_at).getTime() <= now;
-  const fuDue = c.next_action_at && c.next_action !== 'callback' && new Date(c.next_action_at).getTime() <= now;
+  const eod = new Date(); eod.setHours(23, 59, 59, 999); // due today or overdue
+  const cbDue = c.next_action === 'callback' && c.next_action_at && new Date(c.next_action_at).getTime() <= eod.getTime();
+  const fuDue = c.next_action_at && c.next_action !== 'callback' && new Date(c.next_action_at).getTime() <= eod.getTime();
   const ri = retryInfo(c);
-  const retryDue = ri.count > 0 && ri.nextDue && ri.nextDue.getTime() <= now;
+  const retryDue = ri.count > 0 && ri.nextDue && dayStr(ri.nextDue) <= todayStr();
   const fresh = !attempts.some(a => a.contact_id === c.id);
   if (cbDue) return { rank: 0, kind: 'callback' };
   if (c.priority === 'High' && isCallable(c)) return { rank: 1, kind: 'high' };
@@ -268,7 +370,7 @@ function queueEntry(c) {
 const KIND_LABEL = { callback: 'Scheduled callback', high: 'High priority', followup: 'Follow-up due', new: 'New contact', retry: 'Unanswered retry', verify: 'Field verification', waiting: 'Waiting for inbound' };
 
 /* ---------- rendering ---------- */
-function renderAll() { renderProgress(); renderQueue(); renderVerify(); renderAllContacts(); renderScriptInfo(); }
+function renderAll() { refreshDailyQueue(); renderProgress(); renderQueue(); renderVerify(); renderAllContacts(); renderScriptInfo(); }
 
 function todayAttempts() {
   const t = todayStr();
@@ -315,19 +417,18 @@ function kindMatches(c, kind) {
 
 function renderQueue() {
   const q = $('fltSearch').value.trim().toLowerCase();
-  const rows = contacts
-    .map(c => ({ c, e: queueEntry(c) || (isWaiting(c) ? { rank: 6, kind: 'waiting' } : null) }))
-    .filter(x => x.e && kindMatches(x.c, $('fltQueue').value) && contactMatchesFilters(x.c, q))
-    .sort((x, y) => {
-      if (x.e.rank !== y.e.rank) return x.e.rank - y.e.rank;
-      const p = (PRIORITY_RANK[x.c.priority] ?? 1) - (PRIORITY_RANK[y.c.priority] ?? 1);
-      if (p) return p;
-      const ax = x.c.next_action_at ? new Date(x.c.next_action_at).getTime() : Infinity;
-      const ay = y.c.next_action_at ? new Date(y.c.next_action_at).getTime() : Infinity;
-      if (ax !== ay) return ax - ay;
-      return (x.c.building_name || '').localeCompare(y.c.building_name || '');
-    });
-  $('queueTotal').textContent = rows.filter(x => x.e.rank < 5).length;
+  $('queueProgress').textContent = `${dailyQueue.ids.length} / ${dailyQueue.target}`;
+  $('queueTotal').textContent = `${dailyQueue.ids.length}/${dailyQueue.target}`;
+  const fkind = $('fltQueue').value;
+  const rows = dailyQueue.ids
+    .map(id => contacts.find(c => c.id === id))
+    .filter(Boolean)
+    .map(c => ({ c, e: queueEntry(c), o: selectionOrder(c) }))
+    .filter(x => x.e && kindMatches(x.c, fkind) && contactMatchesFilters(x.c, q))
+    .sort((x, y) => (x.o ?? 9) - (y.o ?? 9) ||
+      (PRIORITY_RANK[x.c.priority] ?? 1) - (PRIORITY_RANK[y.c.priority] ?? 1) ||
+      (new Date(x.c.next_action_at || 8640000000000000) - new Date(y.c.next_action_at || 8640000000000000)) ||
+      (x.c.building_name || '').localeCompare(y.c.building_name || ''));
   $('queueList').innerHTML = rows.length ? rows.map(({ c, e }) => {
     const ri = retryInfo(c);
     const retryHtml = ri.count > 0 && e.kind !== 'verify'
@@ -342,12 +443,13 @@ function renderQueue() {
         ${retryHtml}${fuHtml}
       </div>
       <div class="queue-actions">
-        ${e.kind === 'verify' ? `<button class="btn soft" data-return="${esc(c.id)}">Return to queue</button>` : e.kind === 'waiting' ? '' : `<button class="btn soft" data-log="${esc(c.id)}">Log call</button>`}
+        ${e.kind === 'verify' ? `<button class="btn soft" data-return="${esc(c.id)}">Return to queue</button>` : `<button class="btn soft" data-log="${esc(c.id)}">Log call</button>`}
         <button class="btn" data-hist="${esc(c.id)}">History</button>
         <button class="btn" data-editct="${esc(c.id)}">Edit</button>
+        <button class="btn" data-removeq="${esc(c.id)}">Remove</button>
       </div>
     </div>`;
-  }).join('') : '<div class="empty">No one is due in the calling queue right now. Import contacts or sync field leads to fill it.</div>';
+  }).join('') : `<div class="empty">Today's queue is empty.${contacts.length ? ' Use "View all contacts" to add eligible contacts manually.' : ' Import contacts or sync field leads first.'}</div>`;
 }
 function renderVerify() {
   const n = contacts.filter(c => c.status === 'field_verification').length;
@@ -369,7 +471,7 @@ function renderAllContacts() {
       <td>${esc((c.status || 'new').replace(/_/g, ' '))}</td>
       <td>${lo ? esc(outcomeLabel(lo.outcome)) : '—'}</td>
       <td>${c.next_action === 'callback' ? 'Callback' : c.next_action === 'field_verify' ? 'Field verify' : c.next_action === 'wait' ? 'Wait for inbound' : c.next_action === 'call' ? 'Call' : '—'}${na ? `<small style="display:block;color:#81909d;margin-top:2px">${esc(na)}</small>` : ''}</td>
-      <td><div class="table-actions"><button class="icon-btn" data-hist="${esc(c.id)}">History</button><button class="icon-btn" data-editct="${esc(c.id)}">Edit</button></div></td>
+      <td><div class="table-actions">${dailyQueue.ids.includes(c.id) ? '<button class="icon-btn" disabled>In queue</button>' : selectionOrder(c) !== null ? `<button class="icon-btn" data-addq="${esc(c.id)}">Add</button>` : ''}<button class="icon-btn" data-hist="${esc(c.id)}">History</button><button class="icon-btn" data-editct="${esc(c.id)}">Edit</button></div></td>
     </tr>`;
   }).join('') : '<tr><td colspan="9" class="table-empty">No contacts yet. Import a list or sync field leads.</td></tr>';
 }
@@ -815,23 +917,33 @@ $('btnImport').onclick = () => { $('impResult').textContent = ''; $('importModal
 $('btnDoImport').onclick = doImport;
 $('btnSyncLeads').onclick = async () => { toast('Syncing field leads…'); await syncFieldLeads(); await loadAll(); };
 function onListClick(e) {
-  const log = e.target.closest('[data-log]'), hist = e.target.closest('[data-hist]'), ed = e.target.closest('[data-editct]'), ret = e.target.closest('[data-return]');
+  const log = e.target.closest('[data-log]'), hist = e.target.closest('[data-hist]'), ed = e.target.closest('[data-editct]'), ret = e.target.closest('[data-return]'), addq = e.target.closest('[data-addq]'), remq = e.target.closest('[data-removeq]');
   if (log) openCallModal(log.dataset.log);
   if (hist) openHistory(hist.dataset.hist);
   if (ed) openContactModal(ed.dataset.editct);
   if (ret) returnToQueue(ret.dataset.return);
+  if (addq) addToQueue(addq.dataset.addq);
+  if (remq) removeFromQueue(remq.dataset.remq);
 }
 $('queueList').addEventListener('click', onListClick);
 $('contactTableBody').addEventListener('click', onListClick);
 $('btnTargets').onclick = () => {
   $('tgtAttempts').value = targets.attempts; $('tgtMax').value = targets.max; $('tgtMeaningful').value = targets.meaningful;
+  $('tgtQueue').value = dailyQueue.target;
   $('targetsModal').classList.remove('hidden');
 };
 $('targetsForm').addEventListener('submit', async e => {
   e.preventDefault();
   targets = { attempts: +$('tgtAttempts').value || 15, max: +$('tgtMax').value || 20, meaningful: +$('tgtMeaningful').value || 3 };
-  await saveTargets(); $('targetsModal').classList.add('hidden'); toast('Targets saved');
+  await saveTargets();
+  dailyQueue.target = clampQueueTarget($('tgtQueue').value);
+  saveDailyQueue(); refreshDailyQueue(); renderAll();
+  $('targetsModal').classList.add('hidden'); toast('Targets saved');
 });
+$('btnViewAll').onclick = () => {
+  const sec = $('allContactsSection'), hidden = sec.classList.toggle('hidden');
+  $('btnViewAll').textContent = hidden ? 'View all contacts' : 'Hide contacts';
+};
 $('btnScriptUpload').onclick = () => $('scriptInput').click();
 $('scriptInput').addEventListener('change', () => uploadScript($('scriptInput').files[0]));
 $('btnScriptView').onclick = viewScript;
@@ -855,6 +967,7 @@ $('repFrom').value = todayStr(); $('repTo').value = todayStr();
   if (!user) { $('queueList').innerHTML = '<div class="empty">Sign in to load the calling queue.</div>'; return; }
   await loadSharedTargets();
   await loadScriptMeta();
+  await loadDailyQueue();
   await loadAll();
 })();
 })();
