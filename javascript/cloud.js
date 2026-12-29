@@ -1,10 +1,8 @@
 /* Betsy's CRM cloud sync (Supabase). Load AFTER the app script. */
 (() => {
-  const URL_ = 'https://xnbxcpofatgydhymagin.supabase.co';
-  const PUBLIC_KEY = 'sb_publishable_bi3QTDUjGQ4E6roQu87RzA_T0VZeQLv';
   const KEY = 'fieldlead.crm.v1';
-  if (!window.supabase) { console.warn('Supabase did not load; working on this device only.'); return; }
-  const db = window.supabase.createClient(URL_, PUBLIC_KEY);
+  const db = window.Betsy && window.Betsy.db;
+  if (!db) { console.warn('Supabase did not load; working on this device only.'); return; }
   let user = null, busy = false, again = false, timer;
 
   const read = () => JSON.parse(localStorage.getItem(KEY) || '[]');

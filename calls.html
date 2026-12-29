@@ -17,14 +17,186 @@
 </nav>
 <header class="topbar">
   <div class="brand"><div class="logo">BC</div><div><h1>Betsy's CRM</h1><p>Call Management · Addis Ababa</p></div></div>
+  <div class="top-actions">
+    <button class="btn" id="btnSyncLeads">Sync field leads</button>
+    <button class="btn" id="btnAddContact">＋ Add contact</button>
+    <button class="btn" id="btnImport">Import contacts</button>
+    <button class="btn primary" id="btnLogCall">＋ Log call</button>
+  </div>
 </header>
 
-<section class="section">
-  <div class="section-head"><div><h2>Calls</h2><p>Log and track phone calls with leads and contacts.</p></div></div>
-  <div class="placeholder">Call management is planned for a later stage. This area will list calls, outcomes, and follow-up reminders.</div>
+<section class="stats" aria-label="Today's call progress">
+  <div class="stat"><div class="label">Call attempts today</div><div class="value" id="progAttempts">0</div><small id="progAttemptsSub">Target 15 · max 20</small></div>
+  <div class="stat"><div class="label">Meaningful conversations</div><div class="value" id="progMeaningful">0</div><small id="progMeaningfulSub">Target 3</small></div>
+  <div class="stat"><div class="label">In calling queue</div><div class="value" id="queueTotal">0</div><small>Contacts due for calls</small></div>
+  <div class="stat"><div class="label">Field verifications</div><div class="value" id="verifyTotal">0</div><small>Need an in-person check</small></div>
 </section>
 
-<div class="footer">Betsy's CRM stores records in this browser on this device. Export backups regularly.</div>
+<section class="section">
+  <div class="section-head"><div><h2>Daily calling queue</h2><p>Callbacks first, then high priority, follow-ups, new contacts and retries.</p></div><button class="btn" id="btnTargets">Targets</button></div>
+  <div class="toolbar calls-toolbar">
+    <input id="fltSearch" type="search" placeholder="Search building, contact or phone…" aria-label="Search contacts">
+    <select id="fltQueue" aria-label="Queue filter">
+      <option value="">All queue items</option>
+      <option value="callback">Scheduled callbacks</option>
+      <option value="high">High priority</option>
+      <option value="followup">Follow-ups due</option>
+      <option value="new">New contacts</option>
+      <option value="retry">Unanswered retries</option>
+      <option value="verify">Field verification</option>
+    </select>
+    <select id="fltSource" aria-label="Filter by source"><option value="">All sources</option><option>boss</option><option>research</option><option>field_leads</option><option>referral</option><option>manual</option></select>
+    <select id="fltPriority" aria-label="Filter by priority"><option value="">All priorities</option><option>High</option><option>Medium</option><option>Medium-low</option><option>Low</option></select>
+    <select id="fltBuildingType" aria-label="Filter by building type"><option value="">All building types</option><option>Commercial</option><option>Residential</option><option>Mixed</option></select>
+    <select id="fltStatus" aria-label="Filter by call status"><option value="">All call statuses</option></select>
+  </div>
+  <div class="queue-list" id="queueList"><div class="empty">Loading calling queue…</div></div>
+</section>
+
+<section class="section">
+  <div class="section-head"><div><h2>All contacts</h2><p>Everyone in the calling database — edit details or review history.</p></div><span class="chip" id="contactCount">0 contacts</span></div>
+  <div class="table-scroll"><table class="pipeline-table" aria-label="All contacts">
+    <thead><tr>
+      <th>Building</th><th>Contact</th><th>Phone</th><th>Source</th><th>Priority</th>
+      <th>Status</th><th>Last outcome</th><th>Next action</th><th>Actions</th>
+    </tr></thead>
+    <tbody id="contactTableBody"><tr><td colspan="9" class="table-empty">No contacts yet.</td></tr></tbody>
+  </table></div>
+</section>
+
+<section class="section">
+  <div class="section-head"><div><h2>Call Script</h2><p>Your working script, stored privately for the team.</p></div></div>
+  <div class="script-panel">
+    <div class="script-info" id="scriptInfo">Checking for an uploaded script…</div>
+    <div class="script-actions">
+      <button class="btn" id="btnScriptView" disabled>View</button>
+      <button class="btn" id="btnScriptDownload" disabled>Download</button>
+      <button class="btn soft" id="btnScriptUpload">Upload / replace PDF</button>
+      <input type="file" id="scriptInput" accept="application/pdf,.pdf" class="hidden">
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="section-head"><div><h2>Reports</h2><p>Daily, weekly and custom-range call reports from saved data.</p></div></div>
+  <div class="report-controls">
+    <div class="field"><label for="repFrom">From</label><input type="date" id="repFrom"></div>
+    <div class="field"><label for="repTo">To</label><input type="date" id="repTo"></div>
+    <button class="btn primary" id="btnGenReport">Generate report</button>
+    <button class="btn" id="btnRepPrint" disabled>Print / PDF</button>
+    <button class="btn soft" id="btnRepTelegram" disabled>Share via Telegram</button>
+    <button class="btn" id="btnRepCopy" disabled>Copy summary</button>
+  </div>
+  <div style="padding:0 16px 16px"><div id="reportOutput" class="report-output">Choose a date range and generate your call report.</div></div>
+</section>
+
+<div class="footer">Betsy's CRM stores call records in your private team database.</div>
 </div>
+
+<div class="modal-backdrop hidden" id="callModal">
+ <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="callModalTitle">
+  <div class="modal-head"><h2 id="callModalTitle">Log call</h2><button class="icon-btn" id="closeCallModal" aria-label="Close">✕</button></div>
+  <div class="modal-body">
+   <form id="callForm">
+    <input type="hidden" id="callContactId">
+    <div class="form-grid">
+     <div class="field"><label for="callContact">Contact *</label><select id="callContact" required></select></div>
+     <div class="field"><label for="callWhen">Date &amp; time</label><input id="callWhen" type="datetime-local"></div>
+     <div class="field"><label for="callAnsweredBy">Who answered</label><select id="callAnsweredBy"><option value="">Select</option><option>Nobody</option><option>Contact person</option><option>Receptionist</option><option>Manager / decision-maker</option><option>Other</option></select></div>
+     <div class="field" id="answeredByOtherWrap" style="display:none"><label for="callAnsweredByOther">Who (other)</label><input id="callAnsweredByOther" placeholder="e.g. Secretary, Security"></div>
+     <div class="field"><label for="callOutcome">Call outcome *</label><select id="callOutcome" required></select></div>
+     <div class="field"><label for="callPriority">Priority (manual)</label><select id="callPriority"><option>Medium</option><option>High</option><option>Medium-low</option><option>Low</option></select><small>No answer is not low priority — assign it yourself.</small></div>
+     <div class="field"><label for="callNextAction">Next action</label><select id="callNextAction"><option value="">None</option><option value="call">Call again</option><option value="callback">Scheduled callback</option><option value="field_verify">Field verification</option><option value="none">No further action</option></select></div>
+     <div class="field"><label for="callNextActionAt">Next action date &amp; time</label><input id="callNextActionAt" type="datetime-local"></div>
+     <div class="field"><label><input type="checkbox" id="callMeaningful" style="width:auto;margin-right:8px">Meaningful conversation took place</label></div>
+     <div class="field"><label><input type="checkbox" id="callDecisionMaker" style="width:auto;margin-right:8px">Decision-maker reached</label></div>
+     <div class="field full"><label for="callNotes">Conversation notes</label><textarea id="callNotes" rows="3" placeholder="What was discussed? Keep it short and specific."></textarea></div>
+    </div>
+    <div id="outcomeDetails"></div>
+    <div class="form-actions"><button type="button" class="btn" id="cancelCallForm">Cancel</button><button type="submit" class="btn primary" id="saveCall">Save call</button></div>
+   </form>
+  </div>
+ </div>
+</div>
+
+<div class="modal-backdrop hidden" id="contactModal">
+ <div class="modal" role="dialog" aria-modal="true" aria-labelledby="contactModalTitle">
+  <div class="modal-head"><h2 id="contactModalTitle">Add contact</h2><button class="icon-btn" id="closeContactModal" aria-label="Close">✕</button></div>
+  <div class="modal-body">
+   <form id="contactForm">
+    <input type="hidden" id="ctId">
+    <div class="form-grid">
+     <div class="field"><label for="ctBuilding">Building name *</label><input id="ctBuilding" required></div>
+     <div class="field"><label for="ctArea">Area or location</label><input id="ctArea"></div>
+     <div class="field"><label for="ctBuildingType">Building type</label><select id="ctBuildingType"><option value="">Select type</option><option>Commercial</option><option>Residential</option><option>Mixed</option></select></div>
+     <div class="field"><label for="ctName">Contact person</label><input id="ctName"></div>
+     <div class="field"><label for="ctRole">Contact role</label><select id="ctRole"><option value="">Select role</option><option>Receptionist</option><option>Manager</option><option>Administrator</option><option>Tenant</option><option>Agent</option><option>Other</option></select></div>
+     <div class="field"><label for="ctPhone">Phone number</label><input id="ctPhone" type="tel" inputmode="tel" placeholder="+251…"></div>
+     <div class="field"><label for="ctSource">Source</label><select id="ctSource"><option>manual</option><option>boss</option><option>research</option><option>field_leads</option><option>referral</option></select></div>
+     <div class="field"><label for="ctPriority">Priority</label><select id="ctPriority"><option>Medium</option><option>High</option><option>Medium-low</option><option>Low</option></select></div>
+     <div class="field"><label for="ctStatus">Status</label><select id="ctStatus"><option value="new">New</option><option value="active">Active</option><option value="meeting_booked">Meeting booked</option><option value="not_interested">Not interested</option><option value="field_verification">Field verification</option></select></div>
+     <div class="field"><label for="ctNextAction">Next action</label><select id="ctNextAction"><option value="call">Call</option><option value="callback">Scheduled callback</option><option value="field_verify">Field verification</option><option value="none">None</option></select></div>
+     <div class="field"><label for="ctNextActionAt">Next action date &amp; time</label><input id="ctNextActionAt" type="datetime-local"></div>
+     <div class="field full"><label for="ctNotes">Notes</label><textarea id="ctNotes" rows="3"></textarea></div>
+    </div>
+    <div class="form-actions"><button type="button" class="btn" id="cancelContactForm">Cancel</button><button type="submit" class="btn primary">Save contact</button></div>
+   </form>
+  </div>
+ </div>
+</div>
+
+<div class="modal-backdrop hidden" id="importModal">
+ <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
+  <div class="modal-head"><h2 id="importModalTitle">Import contacts</h2><button class="icon-btn" id="closeImportModal" aria-label="Close">✕</button></div>
+  <div class="modal-body">
+   <div class="form-grid">
+    <div class="field"><label for="impSource">Source list</label><select id="impSource"><option value="boss">Boss's list</option><option value="research">My research</option><option value="manual">Manual / other</option></select></div>
+    <div class="field"><label for="impFile">Upload CSV or Excel (.xlsx)</label><input type="file" id="impFile" accept=".csv,.tsv,.txt,.xlsx,.xls"></div>
+   </div>
+   <div class="field" style="margin-top:12px"><label for="impSheetUrl">Google Sheets — published CSV link (optional)</label><input id="impSheetUrl" type="url" placeholder="https://docs.google.com/spreadsheets/d/…/export?format=csv"></div>
+   <div class="field" style="margin-top:12px"><label for="impPaste">…or paste rows here (CSV / tab-separated, e.g. copied from Google Sheets)</label><textarea id="impPaste" rows="5" placeholder="phone,building,contact,role,area,building_type,priority,notes"></textarea></div>
+   <div class="notice">Columns are matched by header name when present: phone, building, contact, role, area, type, priority, notes. Duplicates are detected by phone number first, then building + contact name.</div>
+   <div class="form-actions"><button type="button" class="btn" id="cancelImport">Cancel</button><button type="button" class="btn primary" id="btnDoImport">Import</button></div>
+   <div id="impResult" class="notice" style="margin-top:10px"></div>
+  </div>
+ </div>
+</div>
+
+<div class="modal-backdrop hidden" id="historyModal">
+ <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="historyModalTitle">
+  <div class="modal-head"><h2 id="historyModalTitle">Call history</h2><button class="icon-btn" id="closeHistoryModal" aria-label="Close">✕</button></div>
+  <div class="modal-body"><div id="historyList"></div></div>
+ </div>
+</div>
+
+<div class="modal-backdrop hidden" id="targetsModal">
+ <div class="modal" role="dialog" aria-modal="true" aria-labelledby="targetsModalTitle">
+  <div class="modal-head"><h2 id="targetsModalTitle">Daily targets</h2><button class="icon-btn" id="closeTargetsModal" aria-label="Close">✕</button></div>
+  <div class="modal-body">
+   <form id="targetsForm">
+    <div class="form-grid">
+     <div class="field"><label for="tgtAttempts">Call attempts per day</label><input id="tgtAttempts" type="number" min="1" max="200"></div>
+     <div class="field"><label for="tgtMax">Maximum attempts per day</label><input id="tgtMax" type="number" min="1" max="300"></div>
+     <div class="field"><label for="tgtMeaningful">Meaningful conversations per day</label><input id="tgtMeaningful" type="number" min="1" max="100"></div>
+    </div>
+    <div class="notice">Targets are adjustable as your routine improves. Meeting bookings are tracked separately and do not count toward call targets.</div>
+    <div class="form-actions"><button type="button" class="btn" id="cancelTargets">Cancel</button><button type="submit" class="btn primary">Save targets</button></div>
+   </form>
+  </div>
+ </div>
+</div>
+
+<div class="modal-backdrop hidden" id="scriptModal">
+ <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="scriptModalTitle">
+  <div class="modal-head"><h2 id="scriptModalTitle">Call script</h2><button class="icon-btn" id="closeScriptModal" aria-label="Close">✕</button></div>
+  <div class="modal-body"><iframe id="scriptFrame" style="width:100%;height:65vh;border:1px solid var(--line);border-radius:11px"></iframe></div>
+ </div>
+</div>
+
+<div class="toast" id="toast" role="status"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+<script src="javascript/db.js"></script>
+<script src="javascript/calls.js"></script>
 </body>
 </html>

@@ -14,3 +14,32 @@
 .placeholder{padding:44px 20px;text-align:center;color:var(--muted);font-size:13px}
 @media(max-width:1000px){.stats.five{grid-template-columns:repeat(3,1fr)}}
 @media(max-width:760px){.stats.five{grid-template-columns:repeat(2,1fr)}}
+.calls-toolbar{grid-template-columns:minmax(200px,1.8fr) repeat(5,minmax(120px,1fr))}
+.modal-wide{width:min(1020px,100%)}
+.queue-list{padding:12px 16px;display:grid;gap:9px}
+.queue-item{display:flex;gap:12px;align-items:flex-start;border:1px solid var(--line);border-radius:13px;padding:13px 14px;background:#fff}
+.queue-item.rank-0{border-left:4px solid var(--green)}
+.queue-item.rank-1{border-left:4px solid #b3541e}
+.queue-item.rank-2{border-left:4px solid #8a641e}
+.queue-item.rank-4{border-left:4px solid #5b7fa6}
+.queue-item.rank-5{border-left:4px solid #a33b32;background:#fffaf9}
+.queue-kind{flex:0 0 auto;font-size:10px;font-weight:750;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);padding-top:3px;min-width:86px}
+.queue-main{flex:1;min-width:0}
+.queue-title{font-size:14px}
+.queue-title small{color:var(--muted);font-weight:500}
+.queue-sub{font-size:12px;color:var(--muted);margin-top:3px}
+.queue-sub a{color:var(--navy)}
+.queue-retry{font-size:11px;color:#8a641e;margin-top:4px;font-weight:650}
+.queue-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.history-item{border:1px solid var(--line);border-radius:11px;padding:11px 13px;margin-bottom:8px}
+.history-head{display:flex;justify-content:space-between;gap:10px;font-size:13px;flex-wrap:wrap}
+.history-head span{color:var(--muted);font-size:11px}
+.history-notes{font-size:12px;color:#435365;margin-top:5px;white-space:pre-wrap}
+.metric-chip{display:inline-flex;gap:6px;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:99px;padding:7px 13px;font-size:12px;color:var(--muted);margin:0 8px 8px 0}
+.metric-chip b{color:var(--ink);font-size:14px}
+.today-metrics{padding:0 18px 14px}
+.script-panel{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;padding:16px}
+.script-info{font-size:13px;color:#435365;flex:1;min-width:220px}
+.script-actions{display:flex;gap:8px;flex-wrap:wrap}
+.priority-pill.medium-low{background:#eef0f1;color:#65717d}
+@media(max-width:760px){.calls-toolbar{grid-template-columns:1fr 1fr}.queue-item{flex-direction:column}.queue-actions{justify-content:flex-start}.script-panel{flex-direction:column;align-items:flex-start}}
