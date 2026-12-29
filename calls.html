@@ -44,6 +44,7 @@
       <option value="new">New contacts</option>
       <option value="retry">Unanswered retries</option>
       <option value="verify">Field verification</option>
+      <option value="waiting">Waiting for inbound</option>
     </select>
     <select id="fltSource" aria-label="Filter by source"><option value="">All sources</option><option>boss</option><option>research</option><option>field_leads</option><option>referral</option><option>manual</option></select>
     <select id="fltPriority" aria-label="Filter by priority"><option value="">All priorities</option><option>High</option><option>Medium</option><option>Medium-low</option><option>Low</option></select>
@@ -134,8 +135,8 @@
      <div class="field"><label for="ctPhone">Phone number</label><input id="ctPhone" type="tel" inputmode="tel" placeholder="+251…"></div>
      <div class="field"><label for="ctSource">Source</label><select id="ctSource"><option>manual</option><option>boss</option><option>research</option><option>field_leads</option><option>referral</option></select></div>
      <div class="field"><label for="ctPriority">Priority</label><select id="ctPriority"><option>Medium</option><option>High</option><option>Medium-low</option><option>Low</option></select></div>
-     <div class="field"><label for="ctStatus">Status</label><select id="ctStatus"><option value="new">New</option><option value="active">Active</option><option value="meeting_booked">Meeting booked</option><option value="not_interested">Not interested</option><option value="field_verification">Field verification</option></select></div>
-     <div class="field"><label for="ctNextAction">Next action</label><select id="ctNextAction"><option value="call">Call</option><option value="callback">Scheduled callback</option><option value="field_verify">Field verification</option><option value="none">None</option></select></div>
+     <div class="field"><label for="ctStatus">Status</label><select id="ctStatus"><option value="new">New</option><option value="active">Active</option><option value="waiting_inbound">Waiting for inbound</option><option value="meeting_booked">Meeting booked</option><option value="not_interested">Not interested</option><option value="field_verification">Field verification</option></select></div>
+     <div class="field"><label for="ctNextAction">Next action</label><select id="ctNextAction"><option value="call">Call</option><option value="callback">Scheduled callback</option><option value="wait">Wait for inbound</option><option value="field_verify">Field verification</option><option value="none">None</option></select></div>
      <div class="field"><label for="ctNextActionAt">Next action date &amp; time</label><input id="ctNextActionAt" type="datetime-local"></div>
      <div class="field full"><label for="ctNotes">Notes</label><textarea id="ctNotes" rows="3"></textarea></div>
     </div>

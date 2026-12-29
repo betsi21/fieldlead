@@ -96,14 +96,18 @@ function reload() { loadAll(); }
 /* ---------- field leads → contacts ---------- */
 function leadToContact(x) {
   const pr = { High: 'High', Medium: 'Medium', Low: 'Low' }[x.priority] || 'Medium';
+  const waiting = x.nextStep === 'Wait for them to call';
+  const meeting = ['In-person meeting', 'Demo day'].includes(x.nextStep);
   return {
     building_name: x.building || '', building_type: x.buildingType || null, area: x.area || null,
     contact_name: x.contact || null, role: x.role || null, phone: x.phone || null,
-    priority: pr, status: 'new',
-    next_action: ['In-person meeting', 'Demo day'].includes(x.nextStep) ? 'none' : 'call',
-    next_action_at: x.followUp ? new Date(x.followUp).toISOString() : null,
+    priority: pr,
+    status: waiting ? 'waiting_inbound' : 'new',
+    next_action: waiting ? 'wait' : (meeting ? 'none' : 'call'),
+    next_action_at: waiting ? null : (x.followUp ? new Date(x.followUp).toISOString() : null),
     notes: [x.response, x.notes, x.existingSystem ? 'Existing system: ' + x.existingSystem : ''].filter(Boolean).join(' · ') || null,
-    source: 'field_leads', sources: ['field_leads']
+    source: 'field_leads', sources: ['field_leads'],
+    extra: { lead_id: x.id || null, lead_updated_at: x.updatedAt || null, lead: x }
   };
 }
 function findContactMatch(cand, pool) {
@@ -143,15 +147,82 @@ async function upsertContactRows(rows) {
   }
   return { inserted: toInsert.length, merged: toUpdate.length };
 }
+/* Sync contacts that originated from Field Leads.
+   Dedupe order: extra.lead_id (exact) → phone → building+contact.
+   Never-called contacts mirror lead fields; once last_call_at is set the
+   contact is call-owned and only the raw lead snapshot in extra is refreshed. */
+async function syncLeadContacts(cands) {
+  const seen = new Set(), rows = [];
+  for (const c of cands) {
+    const k = c.extra && c.extra.lead_id ? 'L' + c.extra.lead_id
+      : digits(c.phone) ? 'P' + digits(c.phone)
+      : 'N' + normText(c.building_name) + '|' + normText(c.contact_name);
+    if (seen.has(k)) continue;
+    seen.add(k); rows.push(c);
+  }
+  let inserted = 0, updated = 0, failed = 0;
+  for (const cand of rows) {
+    let m = cand.extra && cand.extra.lead_id
+      ? contacts.find(c => c.extra && c.extra.lead_id === cand.extra.lead_id) : null;
+    if (!m) m = findContactMatch(cand, contacts);
+    if (!m) {
+      const { data, error } = await db.from('contacts').insert(cand).select().single();
+      if (error) {
+        if (error.code === '23505' && cand.extra && cand.extra.lead_id) {
+          m = contacts.find(c => c.extra && c.extra.lead_id === cand.extra.lead_id) || null;
+          if (!m) { failed++; continue; }
+        } else { failed++; continue; }
+      } else { contacts.push(data); inserted++; continue; }
+    }
+    const mu = m.extra && m.extra.lead_updated_at, lu = cand.extra.lead_updated_at;
+    if (mu && lu && new Date(lu) < new Date(mu)) continue;              // stale lead snapshot
+    if (mu === lu && m.extra && m.extra.lead_id) continue;             // already fully synced
+    const callOwned = !!m.last_call_at;
+    const patch = { id: m.id };
+    const srcs = Array.isArray(m.sources) ? [...m.sources] : [];
+    if (!srcs.includes('field_leads')) srcs.push('field_leads');
+    patch.sources = srcs;
+    const extra = { ...(m.extra || {}), lead_updated_at: lu, lead: cand.extra.lead };
+    if (!extra.lead_id && cand.extra.lead_id) extra.lead_id = cand.extra.lead_id;
+    patch.extra = extra;
+    if (!callOwned) {
+      for (const k of ['building_type', 'area', 'contact_name', 'role', 'phone']) {
+        if (cand[k]) patch[k] = cand[k];
+      }
+      if (!(cand.priority === 'Medium' && m.priority && m.priority !== 'Medium')) patch.priority = cand.priority;
+      patch.next_action = cand.next_action;
+      patch.next_action_at = cand.next_action_at;
+      if (cand.notes && !m.notes) patch.notes = cand.notes;
+      if (['new', 'waiting_inbound'].includes(m.status)) patch.status = cand.status;
+    }
+    const { data, error } = await db.from('contacts').update(patch).eq('id', m.id).select().single();
+    if (error) { failed++; continue; }
+    const i = contacts.findIndex(c => c.id === m.id);
+    if (i >= 0) contacts[i] = data; else contacts.push(data);
+    updated++;
+  }
+  return { inserted, updated, failed };
+}
+async function fetchCloudLeads() {
+  const rows = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await db.from('leads').select('data').order('id').range(from, from + 999);
+    if (error) throw error;
+    rows.push(...(data || []).map(r => r.data));
+    if (!data || data.length < 1000) return rows;
+  }
+}
 async function syncFieldLeads() {
-  let leads = [];
-  try { leads = JSON.parse(localStorage.getItem(LEADS_KEY) || '[]'); } catch (e) { return; }
-  if (!Array.isArray(leads) || !leads.length) return;
+  let leads = null;
+  try { leads = await fetchCloudLeads(); }
+  catch (e) { console.warn('cloud leads fetch failed, using local copy', e); }
+  if (!Array.isArray(leads)) { try { leads = JSON.parse(localStorage.getItem(LEADS_KEY) || '[]'); } catch (e) { leads = []; } }
+  if (!leads.length) return;
   const rows = leads.filter(x => x && x.building).map(leadToContact);
   try {
-    const r = await upsertContactRows(rows);
-    if (r.inserted || r.merged) { toast(`Field leads synced: ${r.inserted} new, ${r.merged} updated`); }
-  } catch (e) { console.warn('field lead sync failed', e); }
+    const r = await syncLeadContacts(rows);
+    if (r.inserted || r.updated) toast(`Field leads synced: ${r.inserted} new, ${r.updated} updated`);
+  } catch (e) { console.warn('lead sync failed', e); }
 }
 
 /* ---------- retry engine ---------- */
@@ -177,7 +248,9 @@ function lastOutcome(c) {
   return mine[0] || null;
 }
 function isCallable(c) { return !EXCLUDE_STATUS.has(c.status) && c.next_action !== 'none' && c.next_action !== 'field_verify'; }
+function isWaiting(c) { return c.next_action === 'wait' || c.status === 'waiting_inbound'; }
 function queueEntry(c) {
+  if (isWaiting(c)) return null; // waiting-for-inbound never enters the outbound queue
   if (c.status === 'field_verification') return { rank: 5, kind: 'verify' };
   const now = Date.now();
   const cbDue = c.next_action === 'callback' && c.next_action_at && new Date(c.next_action_at).getTime() <= now;
@@ -192,7 +265,7 @@ function queueEntry(c) {
   if (retryDue) return { rank: 4, kind: 'retry' };
   return null;
 }
-const KIND_LABEL = { callback: 'Scheduled callback', high: 'High priority', followup: 'Follow-up due', new: 'New contact', retry: 'Unanswered retry', verify: 'Field verification' };
+const KIND_LABEL = { callback: 'Scheduled callback', high: 'High priority', followup: 'Follow-up due', new: 'New contact', retry: 'Unanswered retry', verify: 'Field verification', waiting: 'Waiting for inbound' };
 
 /* ---------- rendering ---------- */
 function renderAll() { renderProgress(); renderQueue(); renderVerify(); renderAllContacts(); renderScriptInfo(); }
@@ -232,6 +305,7 @@ function contactMatchesFilters(c, q) {
   return true;
 }
 function kindMatches(c, kind) {
+  if (isWaiting(c)) return kind === 'waiting';
   if (!kind) return true;
   const e = queueEntry(c);
   if (kind === 'high') return e && e.rank === 1;
@@ -242,7 +316,7 @@ function kindMatches(c, kind) {
 function renderQueue() {
   const q = $('fltSearch').value.trim().toLowerCase();
   const rows = contacts
-    .map(c => ({ c, e: queueEntry(c) }))
+    .map(c => ({ c, e: queueEntry(c) || (isWaiting(c) ? { rank: 6, kind: 'waiting' } : null) }))
     .filter(x => x.e && kindMatches(x.c, $('fltQueue').value) && contactMatchesFilters(x.c, q))
     .sort((x, y) => {
       if (x.e.rank !== y.e.rank) return x.e.rank - y.e.rank;
@@ -268,7 +342,7 @@ function renderQueue() {
         ${retryHtml}${fuHtml}
       </div>
       <div class="queue-actions">
-        ${e.kind === 'verify' ? `<button class="btn soft" data-return="${esc(c.id)}">Return to queue</button>` : `<button class="btn soft" data-log="${esc(c.id)}">Log call</button>`}
+        ${e.kind === 'verify' ? `<button class="btn soft" data-return="${esc(c.id)}">Return to queue</button>` : e.kind === 'waiting' ? '' : `<button class="btn soft" data-log="${esc(c.id)}">Log call</button>`}
         <button class="btn" data-hist="${esc(c.id)}">History</button>
         <button class="btn" data-editct="${esc(c.id)}">Edit</button>
       </div>
@@ -294,7 +368,7 @@ function renderAllContacts() {
       <td><span class="priority-pill ${String(c.priority || 'Medium').toLowerCase().replace(/ /g, '-')}">${esc(c.priority || 'Medium')}</span></td>
       <td>${esc((c.status || 'new').replace(/_/g, ' '))}</td>
       <td>${lo ? esc(outcomeLabel(lo.outcome)) : '—'}</td>
-      <td>${c.next_action === 'callback' ? 'Callback' : c.next_action === 'field_verify' ? 'Field verify' : c.next_action === 'call' ? 'Call' : '—'}${na ? `<small style="display:block;color:#81909d;margin-top:2px">${esc(na)}</small>` : ''}</td>
+      <td>${c.next_action === 'callback' ? 'Callback' : c.next_action === 'field_verify' ? 'Field verify' : c.next_action === 'wait' ? 'Wait for inbound' : c.next_action === 'call' ? 'Call' : '—'}${na ? `<small style="display:block;color:#81909d;margin-top:2px">${esc(na)}</small>` : ''}</td>
       <td><div class="table-actions"><button class="icon-btn" data-hist="${esc(c.id)}">History</button><button class="icon-btn" data-editct="${esc(c.id)}">Edit</button></div></td>
     </tr>`;
   }).join('') : '<tr><td colspan="9" class="table-empty">No contacts yet. Import a list or sync field leads.</td></tr>';

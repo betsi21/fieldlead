@@ -38,7 +38,12 @@ No build step or dependencies are required.
 `calls.html` is a full calling module backed by Supabase (not localStorage):
 
 - **Unified calling queue** — contacts from the boss's list, your research,
-  Field Leads (auto-synced from the leads page data) and manual entries.
+  Field Leads (synced directly from the Supabase `leads` table, deduped by
+  lead id → phone → building+contact, with the raw lead snapshot preserved
+  in `contacts.extra`) and manual entries. Contacts become "call-owned"
+  after their first logged call — lead sync then only refreshes the
+  snapshot, never overwrites call data. Leads with next step "Wait for
+  them to call" get status `waiting_inbound` and never enter the queue.
 - **Import** — CSV, Excel (.xlsx via SheetJS CDN), pasted rows, or a
   published Google Sheets CSV link. Duplicates merge by phone number first,
   then building + contact name; every record keeps its source.
