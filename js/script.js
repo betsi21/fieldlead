@@ -11,7 +11,8 @@
  function dateValue(v){if(!v)return null;const d=new Date(v);return isNaN(d)?null:d}
  function dateLabel(v){const d=dateValue(v);return d?d.toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'Not set'}
  function dueState(v){const d=dateValue(v);if(!d)return '';const now=new Date();const start=new Date(now.getFullYear(),now.getMonth(),now.getDate());const end=new Date(start);end.setDate(end.getDate()+1);if(d<start)return 'overdue';if(d<end)return 'due';return ''}
- function toast(msg){const t=$('toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2200)}
+ let toastTimer;
+ function toast(msg,action){const t=$('toast');t.innerHTML=esc(msg)+(action?` <button type="button" id="toastAction">${esc(action.label)}</button>`:'');t.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('show'),action?6000:2200);const b=$('toastAction');if(b)b.onclick=()=>{action.fn();t.classList.remove('show')}}
  function sorted(arr){return [...arr].sort((a,b)=>{const p={High:0,Medium:1,Low:2};const diff=(p[a.priority]??1)-(p[b.priority]??1);if(diff)return diff;const ad=dateValue(a.followUp)?.getTime()??Infinity,bd=dateValue(b.followUp)?.getTime()??Infinity;return ad-bd})}
  let currentPage=1;
  const PAGE_SIZE=10;
@@ -44,7 +45,7 @@
     <td>${esc(x.cardReceived||'—')}</td>
     <td>${esc(x.cardsGiven||'—')}</td>
     <td>${esc(x.interest||'—')}</td>
-    <td><div class="table-actions"><a class="icon-btn" style="text-decoration:none" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([x.building,x.area,'Addis Ababa'].filter(Boolean).join(' '))}">Map</a><button class="icon-btn" data-edit="${esc(x.id)}">Edit</button><button class="icon-btn" data-delete="${esc(x.id)}">Delete</button></div></td>
+    <td><div class="table-actions"><a class="icon-btn" style="text-decoration:none" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([x.building,x.area,'Addis Ababa'].filter(Boolean).join(' '))}">Map</a><button class="icon-btn" data-view="${esc(x.id)}">View</button><button class="icon-btn" data-edit="${esc(x.id)}">Edit</button><button class="icon-btn" data-delete="${esc(x.id)}">Delete</button></div></td>
    </tr>`;
   }).join(''):`<tr><td colspan="11" class="table-empty">${leads.length?'No matching leads. Try changing your search or filters.':'No leads yet. Add your first building visit to get started.'}</td></tr>`;
   $('pageInfo').textContent=filtered.length?`Showing ${start+1}–${Math.min(start+PAGE_SIZE,filtered.length)} of ${filtered.length} leads`:'Showing 0 leads';
@@ -54,13 +55,16 @@
  }
 
  const fields=['building','area','buildingType','contact','role','phone','cardReceived','cardsGiven','existingSystem','interest','priority','response','nextStep','followUp','notes'];
- function openForm(id){$('leadForm').reset();$('leadId').value='';$('priority').value='Medium';$('modalTitle').textContent='Add lead';if(id){const x=leads.find(v=>v.id===id);if(!x)return;$('leadId').value=id;$('modalTitle').textContent='Edit lead';fields.forEach(k=>$(k).value=x[k]??'')}$('leadModal').classList.remove('hidden');setTimeout(()=>$('building').focus(),50)}
+ function setFieldsDisabled(d){$('leadForm').querySelectorAll('input,select,textarea').forEach(el=>el.disabled=d)}
+ function fillForm(x){fields.forEach(k=>$(k).value=x[k]??'')}
+ function openForm(id){$('leadForm').reset();setFieldsDisabled(false);$('saveLead').style.display='';$('editFromView').style.display='none';$('leadId').value='';$('priority').value='Medium';$('modalTitle').textContent='Add lead';if(id){const x=leads.find(v=>v.id===id);if(!x)return;$('leadId').value=id;$('modalTitle').textContent='Edit lead';fillForm(x)}$('leadModal').classList.remove('hidden');setTimeout(()=>$('building').focus(),50)}
+ function openView(id){const x=leads.find(v=>v.id===id);if(!x)return;$('leadForm').reset();setFieldsDisabled(true);$('saveLead').style.display='none';$('editFromView').style.display='';$('editFromView').onclick=()=>openForm(id);$('leadId').value=id;$('modalTitle').textContent=x.building||'Lead details';fillForm(x);$('leadModal').classList.remove('hidden')}
  function closeForm(){$('leadModal').classList.add('hidden')}
  ['addBtn','addBtn2'].forEach(id=>$(id).addEventListener('click',()=>openForm()));
  $('closeModal').onclick=$('cancelForm').onclick=closeForm;
  $('leadModal').addEventListener('click',e=>{if(e.target===$('leadModal'))closeForm()});
  $('leadForm').addEventListener('submit',e=>{e.preventDefault();const id=$('leadId').value||('lead_'+Date.now()+'_'+Math.random().toString(36).slice(2,7));const obj={id,createdAt:leads.find(x=>x.id===id)?.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString()};fields.forEach(k=>obj[k]=$(k).value.trim());if(!obj.building){$('building').focus();return}const i=leads.findIndex(x=>x.id===id);if(i>=0)leads[i]=obj;else leads.push(obj);save();closeForm();toast(i>=0?'Lead updated':'Lead saved')});
- $('leadListWrap').addEventListener('click',e=>{const edit=e.target.closest('[data-edit]'),del=e.target.closest('[data-delete]');if(edit)openForm(edit.dataset.edit);if(del){const x=leads.find(v=>v.id===del.dataset.delete);if(x&&confirm(`Delete "${x.building}"? This cannot be undone unless you have a backup.`)){leads=leads.filter(v=>v.id!==x.id);save();toast('Lead deleted')}}});
+ $('leadListWrap').addEventListener('click',e=>{const edit=e.target.closest('[data-edit]'),view=e.target.closest('[data-view]'),del=e.target.closest('[data-delete]');if(view)openView(view.dataset.view);if(edit)openForm(edit.dataset.edit);if(del){const x=leads.find(v=>v.id===del.dataset.delete);if(x&&confirm(`Delete "${x.building}"?`)){const i=leads.indexOf(x);leads.splice(i,1);save();toast('Lead deleted',{label:'Undo',fn:()=>{leads.splice(Math.min(i,leads.length),0,x);save();toast('Lead restored')}})}}});
  ['search','filterPriority','filterInterest','filterStep'].forEach(id=>$(id).addEventListener(id==='search'?'input':'change',()=>{currentPage=1;render()}));
  $('prevPage').onclick=()=>{if(currentPage>1){currentPage--;render()}};
  $('nextPage').onclick=()=>{currentPage++;render()};
