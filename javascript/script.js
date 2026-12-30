@@ -21,9 +21,6 @@
   $('statHigh').textContent=leads.filter(x=>x.priority==='High').length;
   $('statDue').textContent=leads.filter(x=>['due','overdue'].includes(dueState(x.followUp))).length;
   $('statInterested').textContent=leads.filter(x=>x.interest==='Interested').length;
-  const due=sorted(leads.filter(x=>['due','overdue'].includes(dueState(x.followUp))));
-  $('dueCount').textContent=`${due.length} due`;
-  $('dueList').innerHTML=due.length?due.map(x=>`<div class="due-item ${dueState(x.followUp)==='overdue'?'overdue':''}"><div><strong>${esc(x.building)}</strong><span>${esc([x.contact,x.area].filter(Boolean).join(' · ')||'No contact/location recorded')} · ${esc(x.nextStep||'Next step not set')}</span></div><div class="due-date">${dueState(x.followUp)==='overdue'?'OVERDUE':'TODAY'}<br>${esc(dateLabel(x.followUp))}</div></div>`).join(''):'<div class="empty">No follow-ups due today. Nice and clear.</div>';
   const q=$('search').value.trim().toLowerCase(), fp=$('filterPriority').value, fi=$('filterInterest').value, fs=$('filterStep').value;
   const filtered=sorted(leads.filter(x=>(!q||[x.building,x.contact,x.area].some(v=>(v||'').toLowerCase().includes(q)))&&(!fp||x.priority===fp)&&(!fi||x.interest===fi)&&(!fs||x.nextStep===fs)));
   const pageCount=Math.max(1,Math.ceil(filtered.length/PAGE_SIZE));
