@@ -923,7 +923,7 @@ function onListClick(e) {
   if (ed) openContactModal(ed.dataset.editct);
   if (ret) returnToQueue(ret.dataset.return);
   if (addq) addToQueue(addq.dataset.addq);
-  if (remq) removeFromQueue(remq.dataset.remq);
+  if (remq) removeFromQueue(remq.dataset.removeq);
 }
 $('queueList').addEventListener('click', onListClick);
 $('contactTableBody').addEventListener('click', onListClick);
