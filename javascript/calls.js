@@ -25,7 +25,7 @@ const RETRY_SLOTS = ['09:30', '13:00', '16:30'];
 const TARGETS_DEFAULT = { attempts: 15, max: 20, meaningful: 3 };
 const EXCLUDE_STATUS = new Set(['not_interested', 'meeting_booked']);
 
-let contacts = [], attempts = [], meetings = [], targets = loadTargets(), lastReport = null, scriptMeta = null;
+let contacts = [], attempts = [], meetings = [], targets = loadTargets(), lastReport = null;
 
 /* ---------- helpers ---------- */
 let toastTimer;
@@ -38,13 +38,36 @@ function toast(msg, action) {
   if (b) b.onclick = () => { action.fn(); t.classList.remove('show'); };
 }
 const pad = n => String(n).padStart(2, '0');
-const dayStr = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const todayStr = () => dayStr(new Date());
+/* All CRM dates use the Ethiopia calendar date (Africa/Addis_Ababa, UTC+3,
+   no DST). */
+const TZ = 'Africa/Addis_Ababa';
+const ADDIS_OFFSET_MS = 3 * 3600 * 1000;
+const addisFmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+function addisParts(d) {
+  const p = {};
+  addisFmt.formatToParts(d).forEach(x => { if (x.type !== 'literal') p[x.type] = x.value; });
+  return p;
+}
+function addisDayStr(d) { const p = addisParts(d); return `${p.year}-${p.month}-${p.day}`; }
+const addisToday = () => addisDayStr(new Date());
+function addisEOD() { // last millisecond of today in Addis Ababa
+  return new Date(Date.parse(addisToday() + 'T00:00:00+03:00') + 86400000 - 1);
+}
+function addisDayRange(dateStr) { // 'YYYY-MM-DD' → ISO start/end in Addis time
+  return { start: new Date(dateStr + 'T00:00:00+03:00').toISOString(), end: new Date(dateStr + 'T23:59:59.999+03:00').toISOString() };
+}
 function dateValue(v) { if (!v) return null; const d = new Date(v); return isNaN(d) ? null : d; }
-function fmtDT(v) { const d = dateValue(v); return d ? d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—'; }
-function fmtD(v) { const d = dateValue(v); return d ? d.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) : '—'; }
-function toLocalInput(d) { const x = d || new Date(); return `${dayStr(x)}T${pad(x.getHours())}:${pad(x.getMinutes())}`; }
-function fromLocalInput(v) { return v ? new Date(v).toISOString() : null; }
+const DISP_OPTS = { timeZone: TZ, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
+const DISP_DATE_OPTS = { timeZone: TZ, month: 'short', day: 'numeric', year: 'numeric' };
+function fmtDT(v) { const d = dateValue(v); return d ? d.toLocaleString('en-US', DISP_OPTS) : '—'; }
+function fmtD(v) { const d = dateValue(v); return d ? d.toLocaleDateString('en-US', DISP_DATE_OPTS) : '—'; }
+function toLocalInput(d) { const p = addisParts(d || new Date()); return `${p.year}-${p.month}-${p.day}T${p.hour === '24' ? '00' : p.hour}:${p.minute}`; }
+function fromLocalInput(v) { // interpret 'YYYY-MM-DDTHH:MM' as Addis Ababa local time
+  if (!v) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(v);
+  if (!m) return null;
+  return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) - ADDIS_OFFSET_MS).toISOString();
+}
 const normText = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const digits = s => String(s || '').replace(/\D/g, '');
 function phonesMatch(a, b) {
@@ -54,6 +77,17 @@ function phonesMatch(a, b) {
   const [s, l] = da.length >= dbb.length ? [dbb, da] : [da, dbb];
   return s.length >= 7 && l.endsWith(s);
 }
+/* Phone eligibility for the outbound queue: 7–15 digits is callable. */
+function phoneInfo(c) {
+  const d = digits(c && c.phone);
+  if (!d) return { status: 'missing', digits: '' };
+  if (d.length < 7 || d.length > 15) return { status: 'invalid', digits: d };
+  return { status: 'ok', digits: d };
+}
+const hasUsablePhone = c => phoneInfo(c).status === 'ok';
+/* A contact's next action is due when it has no scheduled time or its
+   scheduled time is today (Addis) or earlier. Future dates stay out. */
+const actionDue = c => !c.next_action_at || new Date(c.next_action_at).getTime() <= addisEOD().getTime();
 const outcomeLabel = k => (OUTCOMES.find(o => o[0] === k) || [k, k])[1];
 const sourceLabel = s => ({ boss: "Boss's list", research: 'My research', field_leads: 'Field Leads', referral: 'Referral', manual: 'Manual' }[s] || s || '—');
 
@@ -89,7 +123,7 @@ async function loadDailyQueue() {
   } catch (e) { /* keep defaults */ }
   try {
     const local = JSON.parse(localStorage.getItem('betsy.dailyqueue.' + (window.Betsy.user ? window.Betsy.user.id : 'anon')) || 'null');
-    if (local && local.date === todayStr() && (!dailyQueue.date || local.date >= dailyQueue.date)) dailyQueue = { ...dailyQueue, ...local };
+    if (local && local.date === addisToday() && (!dailyQueue.date || local.date >= dailyQueue.date)) dailyQueue = { ...dailyQueue, ...local };
   } catch (e) { }
   if (!Array.isArray(dailyQueue.ids)) dailyQueue.ids = [];
   if (!Array.isArray(dailyQueue.dismissed)) dailyQueue.dismissed = [];
@@ -104,20 +138,22 @@ function isInterestedFollowup(c) {
   const interested = (lastOutcome(c) || {}).outcome === 'interested' ||
     (c.extra && c.extra.lead && c.extra.lead.interest === 'Interested');
   return !!interested && isCallable(c) &&
-    (c.next_action === 'callback' || (c.next_action_at && new Date(c.next_action_at).getTime() <= Date.now()));
+    (c.next_action === 'callback' || (c.next_action_at && new Date(c.next_action_at).getTime() <= addisEOD().getTime()));
 }
-/* user's selection priority: callbacks → high → interested follow-ups →
-   other follow-ups → new → retries → field verification */
+/* selection priority: overdue/due callbacks → calls scheduled today →
+   high priority → interested follow-ups → other due follow-ups →
+   new contacts → retries actually due. Field verification is never
+   auto-selected (manual add only). */
 function selectionOrder(c) {
   const e = queueEntry(c);
-  if (!e) return null;
+  if (!e || e.kind === 'verify') return null;
   if (e.kind === 'callback') return 0;
-  if (e.rank === 1) return 1;
-  if (isInterestedFollowup(c)) return 2;
-  if (e.kind === 'followup') return 3;
-  if (e.kind === 'new') return 4;
-  if (e.kind === 'retry') return 5;
-  if (e.kind === 'verify') return 6;
+  if (e.kind === 'scheduled') return 1;
+  if (e.kind === 'high') return 2;
+  if (isInterestedFollowup(c)) return 3;
+  if (e.kind === 'followup') return 4;
+  if (e.kind === 'new') return 5;
+  if (e.kind === 'retry') return 6;
   return null;
 }
 function eligibleSorted() {
@@ -130,8 +166,8 @@ function eligibleSorted() {
 function carryOver(c) {
   const e = queueEntry(c);
   if (!e) return false;
-  return e.kind === 'callback' || e.kind === 'retry' || e.kind === 'verify' ||
-    (c.next_action_at && new Date(c.next_action_at).getTime() <= Date.now());
+  return e.kind === 'callback' || e.kind === 'scheduled' || e.kind === 'followup' || e.kind === 'retry' ||
+    (c.next_action_at && new Date(c.next_action_at).getTime() <= addisEOD().getTime());
 }
 function fillQueue() {
   const blocked = new Set([...(dailyQueue.dismissed || []), ...dailyQueue.ids]);
@@ -143,7 +179,7 @@ function fillQueue() {
 function refreshDailyQueue() {
   const before = JSON.stringify(dailyQueue);
   dailyQueue.target = clampQueueTarget(dailyQueue.target);
-  const t = todayStr();
+  const t = addisToday();
   if (dailyQueue.date !== t) {
     // new day: carry forward unfinished scheduled work only
     const carried = (dailyQueue.ids || []).filter(id => {
@@ -154,7 +190,10 @@ function refreshDailyQueue() {
   } else {
     dailyQueue.ids = (dailyQueue.ids || []).filter(id => {
       const c = contacts.find(x => x.id === id);
-      return c && selectionOrder(c) !== null && !(dailyQueue.dismissed || []).includes(id);
+      if (!c || (dailyQueue.dismissed || []).includes(id)) return false;
+      const e = queueEntry(c);
+      // keep auto-selected contacts and manually-added field-verification items
+      return !!e && (selectionOrder(c) !== null || e.kind === 'verify');
     });
   }
   fillQueue();
@@ -162,7 +201,8 @@ function refreshDailyQueue() {
 }
 function addToQueue(id) {
   const c = contacts.find(x => x.id === id);
-  if (!c || selectionOrder(c) === null) { toast('This contact is not eligible for calling.'); return; }
+  const e = c && queueEntry(c);
+  if (!e) { toast('This contact is not eligible for today\'s queue.'); return; }
   if (dailyQueue.ids.includes(id)) return;
   if (dailyQueue.ids.length >= QUEUE_MAX) { toast(`Daily queue is full (${QUEUE_MAX} maximum). Remove someone first.`); return; }
   dailyQueue.ids.push(id);
@@ -353,28 +393,52 @@ function isCallable(c) { return !EXCLUDE_STATUS.has(c.status) && c.next_action !
 function isWaiting(c) { return c.next_action === 'wait' || c.status === 'waiting_inbound'; }
 function queueEntry(c) {
   if (isWaiting(c)) return null; // waiting-for-inbound never enters the outbound queue
-  if (c.status === 'field_verification') return { rank: 5, kind: 'verify' };
-  const eod = new Date(); eod.setHours(23, 59, 59, 999); // due today or overdue
+  if (c.status === 'field_verification') return { rank: 6, kind: 'verify' }; // field visit — no phone needed, manual add only
+  if (!hasUsablePhone(c)) return null;  // outbound queue requires a callable number
+  if (!actionDue(c)) return null;       // future-scheduled actions are not due today
+  const eod = addisEOD();
   const cbDue = c.next_action === 'callback' && c.next_action_at && new Date(c.next_action_at).getTime() <= eod.getTime();
-  const fuDue = c.next_action_at && c.next_action !== 'callback' && new Date(c.next_action_at).getTime() <= eod.getTime();
+  const schedDue = c.next_action === 'call' && c.next_action_at && new Date(c.next_action_at).getTime() <= eod.getTime();
+  const fuDue = c.next_action_at && !['callback', 'call'].includes(c.next_action) && new Date(c.next_action_at).getTime() <= eod.getTime();
   const ri = retryInfo(c);
-  const retryDue = ri.count > 0 && ri.nextDue && dayStr(ri.nextDue) <= todayStr();
+  const retryDue = ri.count > 0 && ri.nextDue && addisDayStr(ri.nextDue) <= addisToday();
   const fresh = !attempts.some(a => a.contact_id === c.id);
-  if (cbDue) return { rank: 0, kind: 'callback' };
-  if (c.priority === 'High' && isCallable(c)) return { rank: 1, kind: 'high' };
-  if (fuDue && isCallable(c)) return { rank: 2, kind: 'followup' };
-  if (fresh && isCallable(c)) return { rank: 3, kind: 'new' };
-  if (retryDue) return { rank: 4, kind: 'retry' };
+  if (cbDue && isCallable(c)) return { rank: 0, kind: 'callback' };
+  if (schedDue && isCallable(c)) return { rank: 1, kind: 'scheduled' };
+  if (c.priority === 'High' && isCallable(c)) return { rank: 2, kind: 'high' };
+  if (fuDue && isCallable(c)) return { rank: 3, kind: 'followup' };
+  if (fresh && isCallable(c)) return { rank: 4, kind: 'new' };
+  if (retryDue) return { rank: 5, kind: 'retry' };
   return null;
 }
-const KIND_LABEL = { callback: 'Scheduled callback', high: 'High priority', followup: 'Follow-up due', new: 'New contact', retry: 'Unanswered retry', verify: 'Field verification', waiting: 'Waiting for inbound' };
+const KIND_LABEL = { callback: 'Scheduled callback', scheduled: 'Call scheduled today', high: 'High priority', followup: 'Follow-up due', new: 'New contact', retry: 'Unanswered retry', verify: 'Field verification', waiting: 'Waiting for inbound' };
 
 /* ---------- rendering ---------- */
-function renderAll() { refreshDailyQueue(); renderProgress(); renderQueue(); renderVerify(); renderAllContacts(); renderScriptInfo(); }
+function renderAll() { refreshDailyQueue(); renderProgress(); renderQueue(); renderActivity(); renderVerify(); renderAllContacts(); renderScriptInfo(); }
 
 function todayAttempts() {
-  const t = todayStr();
-  return attempts.filter(a => dayStr(new Date(a.attempted_at)) === t);
+  const t = addisToday();
+  return attempts.filter(a => addisDayStr(new Date(a.attempted_at)) === t);
+}
+function renderActivity() {
+  const t = addisToday();
+  const rows = attempts
+    .filter(a => addisDayStr(new Date(a.attempted_at)) === t)
+    .sort((x, y) => new Date(y.attempted_at) - new Date(x.attempted_at));
+  $('activityCount').textContent = `${rows.length} call${rows.length === 1 ? '' : 's'} today`;
+  $('activityList').innerHTML = rows.length ? rows.map(a => {
+    const c = contacts.find(x => x.id === a.contact_id);
+    const na = a.next_action ? (a.next_action === 'callback' ? 'Callback' : a.next_action === 'call' ? 'Call again' : a.next_action === 'field_verify' ? 'Field verify' : a.next_action) : (c ? (c.next_action === 'callback' ? 'Callback' : c.next_action === 'call' ? 'Call' : c.next_action === 'wait' ? 'Wait for inbound' : c.next_action === 'field_verify' ? 'Field verify' : c.next_action === 'none' ? 'None' : '—') : '—');
+    const fu = a.follow_up_at ? ` · follow-up ${esc(fmtDT(a.follow_up_at))}` : '';
+    return `<div class="activity-item">
+      <div class="activity-time">${esc(fmtDT(a.attempted_at))}</div>
+      <div class="activity-main">
+        <strong>${esc(a.building_name)}</strong>${a.contact_name ? ' · ' + esc(a.contact_name) : ''}
+        <div class="queue-sub">${esc(outcomeLabel(a.outcome))}${a.meaningful_conversation ? ' · meaningful' : ''} · next: ${esc(na)}${fu}</div>
+      </div>
+      <button class="icon-btn" data-hist="${esc(a.contact_id || '')}">History</button>
+    </div>`;
+  }).join('') : '<div class="empty">No calls logged yet today.</div>';
 }
 function renderProgress() {
   const t = todayAttempts();
@@ -385,7 +449,7 @@ function renderProgress() {
   $('progMeaningfulSub').textContent = `Target ${targets.meaningful}`;
   const answered = t.filter(a => !UNANSWERED.has(a.outcome) && !FLAG_OUTCOMES.has(a.outcome)).length;
   const dm = t.filter(a => a.decision_maker_reached).length;
-  const meetingsToday = meetings.filter(m => m.created_at && dayStr(new Date(m.created_at)) === t).length;
+  const meetingsToday = meetings.filter(m => m.created_at && addisDayStr(new Date(m.created_at)) === t).length;
   let bar = document.getElementById('todayMetrics');
   if (!bar) { bar = document.createElement('div'); bar.id = 'todayMetrics'; bar.className = 'today-metrics'; document.querySelector('.stats').insertAdjacentElement('afterend', bar); }
   bar.innerHTML = [
@@ -410,7 +474,7 @@ function kindMatches(c, kind) {
   if (isWaiting(c)) return kind === 'waiting';
   if (!kind) return true;
   const e = queueEntry(c);
-  if (kind === 'high') return e && e.rank === 1;
+  if (kind === 'high') return e && e.kind === 'high';
   if (kind === 'verify') return c.status === 'field_verification';
   return e && e.kind === kind;
 }
@@ -465,13 +529,13 @@ function renderAllContacts() {
     return `<tr>
       <td class="building-cell">${esc(c.building_name)}</td>
       <td>${esc(c.contact_name || '—')}${c.role ? `<small style="display:block;color:#81909d;margin-top:2px">${esc(c.role)}</small>` : ''}</td>
-      <td>${c.phone ? `<a href="tel:${esc(c.phone)}">${esc(c.phone)}</a>` : '—'}</td>
+      <td>${(() => { const pi = phoneInfo(c); if (pi.status === 'ok') return `<a href="tel:${esc(c.phone)}">${esc(c.phone)}</a>`; if (pi.status === 'invalid') return `${esc(c.phone)} <span class="phone-flag" title="Phone number looks unusable — ${pi.digits.length} digits">check number</span>`; return '<span class="phone-flag muted" title="No phone number — cannot enter the calling queue">no phone</span>'; })()}</td>
       <td>${esc(sourceLabel(c.source))}</td>
       <td><span class="priority-pill ${String(c.priority || 'Medium').toLowerCase().replace(/ /g, '-')}">${esc(c.priority || 'Medium')}</span></td>
       <td>${esc((c.status || 'new').replace(/_/g, ' '))}</td>
       <td>${lo ? esc(outcomeLabel(lo.outcome)) : '—'}</td>
       <td>${c.next_action === 'callback' ? 'Callback' : c.next_action === 'field_verify' ? 'Field verify' : c.next_action === 'wait' ? 'Wait for inbound' : c.next_action === 'call' ? 'Call' : '—'}${na ? `<small style="display:block;color:#81909d;margin-top:2px">${esc(na)}</small>` : ''}</td>
-      <td><div class="table-actions">${dailyQueue.ids.includes(c.id) ? '<button class="icon-btn" disabled>In queue</button>' : selectionOrder(c) !== null ? `<button class="icon-btn" data-addq="${esc(c.id)}">Add</button>` : ''}<button class="icon-btn" data-hist="${esc(c.id)}">History</button><button class="icon-btn" data-editct="${esc(c.id)}">Edit</button></div></td>
+      <td><div class="table-actions">${dailyQueue.ids.includes(c.id) ? '<button class="icon-btn" disabled>In queue</button>' : queueEntry(c) !== null ? `<button class="icon-btn" data-addq="${esc(c.id)}">Add</button>` : ''}<button class="icon-btn" data-hist="${esc(c.id)}">History</button><button class="icon-btn" data-editct="${esc(c.id)}">Edit</button></div></td>
     </tr>`;
   }).join('') : '<tr><td colspan="9" class="table-empty">No contacts yet. Import a list or sync field leads.</td></tr>';
 }
@@ -501,8 +565,10 @@ function fillContactSelect(selId, selectedId) {
   $(selId).innerHTML = contacts.map(c =>
     `<option value="${esc(c.id)}" ${c.id === selectedId ? 'selected' : ''}>${esc(c.building_name)}${c.contact_name ? ' — ' + esc(c.contact_name) : ''}${c.phone ? ' · ' + esc(c.phone) : ''}</option>`).join('');
 }
+let callFormDirty = false;
 function openCallModal(contactId) {
   $('callForm').reset();
+  callFormDirty = false;
   $('callContactId').value = contactId || '';
   fillContactSelect('callContact', contactId || (contacts[0] && contacts[0].id));
   $('callWhen').value = toLocalInput();
@@ -511,10 +577,22 @@ function openCallModal(contactId) {
   $('callNextAction').value = 'call';
   $('answeredByOtherWrap').style.display = 'none';
   renderOutcomeDetails();
-  $('callModal').classList.remove('hidden');
+  $('callModalTitle').textContent = c ? `Log call — ${c.building_name}` : 'Log call';
+  $('callPanelSub').textContent = c ? [c.contact_name, c.phone].filter(Boolean).join(' · ') : '';
+  $('callPanelWrap').classList.remove('hidden');
   setTimeout(() => $('callOutcome').focus(), 50);
 }
-function closeCallModal() { $('callModal').classList.add('hidden'); }
+function forceCloseCallPanel() {
+  callFormDirty = false;
+  $('callPanelWrap').classList.add('hidden');
+  $('callPanel').classList.remove('expanded');
+  $('panelScriptWrap').classList.add('hidden');
+  $('panelScriptFrame').src = 'about:blank';
+}
+function closeCallModal() {
+  if (callFormDirty && !confirm('Discard unsaved call details?')) return;
+  forceCloseCallPanel();
+}
 
 async function saveCall(e) {
   e.preventDefault();
@@ -602,7 +680,7 @@ async function saveCall(e) {
     if (upd) { const i = contacts.findIndex(c => c.id === contact.id); if (i >= 0) contacts[i] = upd; }
   } catch (e3) { console.warn('contact update failed', e3); }
   if (unansweredCount >= 9) toast('9 unanswered attempts reached — this building now needs field verification.');
-  closeCallModal();
+  forceCloseCallPanel();
   renderAll();
   toast('Call logged');
 }
@@ -764,52 +842,98 @@ async function doImport() {
   }
 }
 
-/* ---------- script library ---------- */
-async function loadScriptMeta() {
+/* ---------- script library (multi-script, stored in crm-files bucket) ----------
+   app_settings 'call_scripts' → [{id,name,path,uploadedAt}].
+   Legacy single-script 'call_script' meta is migrated into the list on load. */
+const SCRIPT_SETTING = 'call_scripts';
+let scripts = [], selectedScriptId = null;
+function selectedScript() { return scripts.find(s => s.id === selectedScriptId) || scripts[scripts.length - 1] || null; }
+async function saveScripts() {
+  try { await db.from('app_settings').upsert({ key: SCRIPT_SETTING, value: scripts }, { onConflict: 'key' }); } catch (e) { }
+}
+async function loadScripts() {
   try {
-    const { data } = await db.from('app_settings').select('value').eq('key', SETTING_SCRIPT).maybeSingle();
-    scriptMeta = data ? data.value : null;
-  } catch (e) { scriptMeta = null; }
+    const { data } = await db.from('app_settings').select('value').eq('key', SCRIPT_SETTING).maybeSingle();
+    if (data && Array.isArray(data.value) && data.value.length) scripts = data.value;
+  } catch (e) { scripts = []; }
+  if (!scripts.length) {
+    try {
+      const { data: old } = await db.from('app_settings').select('value').eq('key', SETTING_SCRIPT).maybeSingle();
+      if (old && old.value && (old.value.fileName || old.value.path)) {
+        scripts = [{ id: 'legacy', name: old.value.fileName || 'call-script.pdf', path: old.value.path || SCRIPT_PATH, uploadedAt: old.value.uploadedAt || null }];
+        await saveScripts();
+      }
+    } catch (e) { }
+  }
+  if (!scripts.some(s => s.id === selectedScriptId)) selectedScriptId = scripts.length ? scripts[scripts.length - 1].id : null;
   renderScriptInfo();
 }
 function renderScriptInfo() {
-  const el = $('scriptInfo');
-  const hasFile = !!$('scriptInput').files.length;
-  if (scriptMeta && scriptMeta.fileName) {
-    el.innerHTML = `Current script: <strong>${esc(scriptMeta.fileName)}</strong> · uploaded ${esc(fmtD(scriptMeta.uploadedAt))} · replace anytime`;
-    $('btnScriptView').disabled = $('btnScriptDownload').disabled = false;
-  } else {
-    el.textContent = 'No call script uploaded yet. Upload your PDF to share it with the team.';
-    $('btnScriptView').disabled = $('btnScriptDownload').disabled = true;
-  }
+  const sel = $('scriptSelect');
+  sel.innerHTML = scripts.length
+    ? scripts.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')
+    : '<option value="">No scripts uploaded</option>';
+  const s = selectedScript();
+  if (s) sel.value = s.id;
+  $('scriptInfo').innerHTML = s
+    ? `Selected: <strong>${esc(s.name)}</strong>${s.uploadedAt ? ' · uploaded ' + esc(fmtD(s.uploadedAt)) : ''} · ${scripts.length} script${scripts.length === 1 ? '' : 's'} saved`
+    : 'No call script uploaded yet. Upload a PDF to share it with the team.';
+  ['btnScriptPreview', 'btnScriptDownload', 'btnScriptReplace', 'btnScriptRemove'].forEach(id => { $(id).disabled = !s; });
 }
-async function uploadScript(file) {
-  if (!file) return;
-  if (!/pdf/i.test(file.type) && !/\.pdf$/i.test(file.name)) { toast('Please choose a PDF file.'); return; }
-  toast('Uploading script…');
-  const { error } = await db.storage.from(BUCKET).upload(SCRIPT_PATH, file, { upsert: true, contentType: 'application/pdf' });
-  if (error) { toast('Upload failed: ' + error.message); return; }
-  scriptMeta = { fileName: file.name, uploadedAt: new Date().toISOString(), path: SCRIPT_PATH };
-  try { await db.from('app_settings').upsert({ key: SETTING_SCRIPT, value: scriptMeta }, { onConflict: 'key' }); } catch (e) { }
-  renderScriptInfo(); toast('Call script uploaded');
-}
-async function scriptSignedUrl() {
-  const { data, error } = await db.storage.from(BUCKET).createSignedUrl(SCRIPT_PATH, 3600);
+async function scriptSignedUrl(s) {
+  const target = s || selectedScript();
+  if (!target) return null;
+  const { data, error } = await db.storage.from(BUCKET).createSignedUrl(target.path, 3600);
   if (error || !data) { toast('Could not open the script: ' + (error ? error.message : 'not found')); return null; }
   return data.signedUrl;
 }
-async function viewScript() {
-  const url = await scriptSignedUrl(); if (url) { $('scriptFrame').src = url; $('scriptModal').classList.remove('hidden'); }
+async function previewScript() {
+  const url = await scriptSignedUrl(); if (!url) return;
+  $('scriptPreview').src = url;
+  $('scriptPreview').classList.remove('hidden');
 }
 async function downloadScript() {
-  const url = await scriptSignedUrl(); if (!url) return;
+  const s = selectedScript(); if (!s) return;
+  const url = await scriptSignedUrl(s); if (!url) return;
   try {
     const res = await fetch(url); const blob = await res.blob();
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob); a.download = scriptMeta ? scriptMeta.fileName : 'call-script.pdf';
+    a.href = URL.createObjectURL(blob); a.download = s.name || 'call-script.pdf';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   } catch (e) { window.open(url, '_blank'); }
+}
+async function saveScriptFile(file, existing) {
+  if (!file) return;
+  if (!/pdf/i.test(file.type) && !/\.pdf$/i.test(file.name)) { toast('Please choose a PDF file.'); return; }
+  const s = existing || { id: 's' + Date.now().toString(36) + Math.floor(Math.random() * 999), name: file.name, uploadedAt: null };
+  const path = s.path || `call-script/${s.id}.pdf`;
+  toast('Uploading script…');
+  const { error } = await db.storage.from(BUCKET).upload(path, file, { upsert: true, contentType: 'application/pdf' });
+  if (error) { toast('Upload failed: ' + error.message); return; }
+  s.path = path; s.name = file.name; s.uploadedAt = new Date().toISOString();
+  if (!existing) scripts.push(s);
+  selectedScriptId = s.id;
+  await saveScripts(); renderScriptInfo(); toast(existing ? 'Script replaced' : 'Script uploaded');
+}
+async function removeScript() {
+  const s = selectedScript(); if (!s) return;
+  if (!confirm(`Remove "${s.name}"? This cannot be undone.`)) return;
+  try { await db.storage.from(BUCKET).remove([s.path]); } catch (e) { }
+  scripts = scripts.filter(x => x.id !== s.id);
+  if (selectedScriptId === s.id) selectedScriptId = scripts.length ? scripts[scripts.length - 1].id : null;
+  $('scriptPreview').classList.add('hidden'); $('scriptPreview').src = 'about:blank';
+  await saveScripts(); renderScriptInfo(); toast('Script removed');
+}
+/* Script inside the call workspace panel */
+async function togglePanelScript() {
+  const wrap = $('panelScriptWrap');
+  if (!wrap.classList.contains('hidden')) { wrap.classList.add('hidden'); return; }
+  const s = selectedScript();
+  if (!s) { toast('No call script uploaded yet — add one in the Call scripts section.'); return; }
+  const url = await scriptSignedUrl(s); if (!url) return;
+  $('panelScriptFrame').src = url;
+  wrap.classList.remove('hidden');
 }
 
 /* ---------- reports ---------- */
@@ -843,16 +967,24 @@ function metricRows(m) {
 async function generateReport() {
   const from = $('repFrom').value, to = $('repTo').value;
   if (!from || !to) { toast('Pick both dates.'); return; }
-  const start = new Date(from + 'T00:00:00'), end = new Date(to + 'T23:59:59');
-  const { data: rows, error } = await db.from('call_attempts').select('*').gte('attempted_at', start.toISOString()).lte('attempted_at', end.toISOString()).order('attempted_at');
+  const { start } = addisDayRange(from), end = addisDayRange(to).end;
+  const { data: rows, error } = await db.from('call_attempts').select('*').gte('attempted_at', start).lte('attempted_at', end).order('attempted_at');
   if (error) { toast('Report failed: ' + error.message); return; }
-  const { data: mts } = await db.from('meetings').select('*').gte('created_at', start.toISOString()).lte('created_at', end.toISOString());
+  const { data: mts } = await db.from('meetings').select('*').gte('created_at', start).lte('created_at', end);
   const m = reportMetrics(rows || [], mts || []);
   lastReport = { from, to, rows: rows || [], meetings: mts || [], metrics: m };
   const notesRows = (rows || []).filter(a => a.notes || a.next_action || a.follow_up_at);
+  const latestByContact = {};
+  (rows || []).forEach(a => {
+    if (!a.contact_id) return;
+    const cur = latestByContact[a.contact_id];
+    if (!cur || new Date(a.attempted_at) > new Date(cur.attempted_at)) latestByContact[a.contact_id] = a;
+  });
+  const latestRows = Object.values(latestByContact).sort((x, y) => new Date(y.attempted_at) - new Date(x.attempted_at));
   $('reportOutput').innerHTML = `<div>
     <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap"><div><b style="font-size:15px">Call Report</b><div style="color:#718091;font-size:11px">${esc(from)} → ${esc(to)} · Betsy's CRM</div></div><span class="chip">${m.attempts} attempts</span></div>
     <div class="dash-panel"><h3>Totals</h3><div class="table-wrap"><table class="summary-table"><thead><tr><th>Metric</th><th class="num">Count</th></tr></thead><tbody>${metricRows(m).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${v}</td></tr>`).join('')}</tbody></table></div></div>
+    ${latestRows.length ? `<div class="report-block"><h3>Latest result per contact</h3><div class="table-wrap"><table class="report-table"><thead><tr><th>Building</th><th>Contact</th><th>Latest outcome</th><th>Latest attempt</th><th class="num">Attempts</th></tr></thead><tbody>${latestRows.map(a => { const n = rows.filter(x => x.contact_id === a.contact_id).length; return `<tr><td>${esc(a.building_name)}</td><td>${esc(a.contact_name || '—')}</td><td>${esc(outcomeLabel(a.outcome))}</td><td>${esc(fmtDT(a.attempted_at))}</td><td class="num">${n}</td></tr>`; }).join('')}</tbody></table></div></div>` : ''}
     ${notesRows.length ? `<div class="report-block"><h3>Notes &amp; next steps</h3><div class="table-wrap"><table class="report-table"><thead><tr><th>Date</th><th>Building</th><th>Contact</th><th>Outcome</th><th>Notes</th><th>Next step</th></tr></thead><tbody>${notesRows.map(a => `<tr><td>${esc(fmtD(a.attempted_at))}</td><td>${esc(a.building_name)}</td><td>${esc(a.contact_name || '—')}</td><td>${esc(outcomeLabel(a.outcome))}</td><td>${esc(a.notes || '—')}</td><td>${esc(a.follow_up_at ? 'Follow-up ' + fmtDT(a.follow_up_at) : (a.next_action || '—'))}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
     <div class="report-note">A meaningful conversation is a two-way discussion with someone relevant to the building's operations or decision-making; unanswered calls and wrong numbers are never counted.</div>
   </div>`;
@@ -907,7 +1039,9 @@ $('closeContactModal').onclick = $('cancelContactForm').onclick = closeContactMo
 $('closeImportModal').onclick = $('cancelImport').onclick = () => $('importModal').classList.add('hidden');
 $('closeHistoryModal').onclick = () => $('historyModal').classList.add('hidden');
 $('closeTargetsModal').onclick = $('cancelTargets').onclick = () => $('targetsModal').classList.add('hidden');
-$('closeScriptModal').onclick = () => $('scriptModal').classList.add('hidden');
+$('btnPanelScript').onclick = togglePanelScript;
+$('btnPanelExpand').onclick = () => $('callPanel').classList.toggle('expanded');
+$('callForm').addEventListener('input', () => { callFormDirty = true; });
 $('callOutcome').addEventListener('change', renderOutcomeDetails);
 $('callAnsweredBy').addEventListener('change', () => { $('answeredByOtherWrap').style.display = $('callAnsweredBy').value === 'Other' ? '' : 'none'; });
 $('callContact').addEventListener('change', () => { const c = contacts.find(x => x.id === $('callContact').value); if (c) $('callPriority').value = PRIORITIES.includes(c.priority) ? c.priority : 'Medium'; });
@@ -927,6 +1061,7 @@ function onListClick(e) {
 }
 $('queueList').addEventListener('click', onListClick);
 $('contactTableBody').addEventListener('click', onListClick);
+$('activityList').addEventListener('click', onListClick);
 $('btnTargets').onclick = () => {
   $('tgtAttempts').value = targets.attempts; $('tgtMax').value = targets.max; $('tgtMeaningful').value = targets.meaningful;
   $('tgtQueue').value = dailyQueue.target;
@@ -945,29 +1080,34 @@ $('btnViewAll').onclick = () => {
   $('btnViewAll').textContent = hidden ? 'View all contacts' : 'Hide contacts';
 };
 $('btnScriptUpload').onclick = () => $('scriptInput').click();
-$('scriptInput').addEventListener('change', () => uploadScript($('scriptInput').files[0]));
-$('btnScriptView').onclick = viewScript;
+$('scriptInput').addEventListener('change', () => { saveScriptFile($('scriptInput').files[0]); $('scriptInput').value = ''; });
+$('btnScriptReplace').onclick = () => { if (selectedScript()) $('scriptReplaceInput').click(); };
+$('scriptReplaceInput').addEventListener('change', () => { saveScriptFile($('scriptReplaceInput').files[0], selectedScript()); $('scriptReplaceInput').value = ''; });
+$('scriptSelect').addEventListener('change', () => { selectedScriptId = $('scriptSelect').value; renderScriptInfo(); $('scriptPreview').classList.add('hidden'); });
+$('btnScriptPreview').onclick = previewScript;
 $('btnScriptDownload').onclick = downloadScript;
+$('btnScriptRemove').onclick = removeScript;
 $('btnGenReport').onclick = generateReport;
 $('btnRepPrint').onclick = printReport;
 $('btnRepTelegram').onclick = shareTelegram;
 $('btnRepCopy').onclick = copyReport;
-$('callModal').addEventListener('click', e => { if (e.target === $('callModal')) closeCallModal(); });
+$('callPanelWrap').addEventListener('click', e => { if (e.target === $('callPanelWrap')) closeCallModal(); });
 $('contactModal').addEventListener('click', e => { if (e.target === $('contactModal')) closeContactModal(); });
 $('importModal').addEventListener('click', e => { if (e.target === $('importModal')) $('importModal').classList.add('hidden'); });
 $('historyModal').addEventListener('click', e => { if (e.target === $('historyModal')) $('historyModal').classList.add('hidden'); });
 $('targetsModal').addEventListener('click', e => { if (e.target === $('targetsModal')) $('targetsModal').classList.add('hidden'); });
-$('scriptModal').addEventListener('click', e => { if (e.target === $('scriptModal')) $('scriptModal').classList.add('hidden'); });
 
 /* ---------- boot ---------- */
 renderOutcomeOptions();
-$('repFrom').value = todayStr(); $('repTo').value = todayStr();
+$('repFrom').value = addisToday(); $('repTo').value = addisToday();
 (async () => {
   const user = await window.Betsy.requireAuth();
   if (!user) { $('queueList').innerHTML = '<div class="empty">Sign in to load the calling queue.</div>'; return; }
   await loadSharedTargets();
-  await loadScriptMeta();
+  await loadScripts();
   await loadDailyQueue();
   await loadAll();
+  const cid = new URLSearchParams(location.search).get('contact');
+  if (cid && contacts.some(c => c.id === cid)) openCallModal(cid);
 })();
 })();

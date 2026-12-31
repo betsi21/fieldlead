@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f5f6f2">
+<title>Betsy's CRM — Calendar</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="app">
+<nav class="main-nav" aria-label="Main navigation">
+  <a class="nav-link" href="index.html">Dashboard</a>
+  <a class="nav-link" href="field-leads.html">Field Leads</a>
+  <a class="nav-link" href="calls.html">Calls</a>
+  <a class="nav-link active" href="calendar.html" aria-current="page">Calendar</a>
+  <a class="nav-link" href="meetings.html">Meetings &amp; Visits</a>
+  <a class="nav-link" href="login.html" id="logoutBtn">Sign out</a>
+</nav>
+<header class="topbar">
+  <div class="brand"><div class="logo">BC</div><div><h1>Betsy's CRM</h1><p>Calendar · Addis Ababa</p></div></div>
+</header>
+
+<section class="section">
+  <div class="section-head">
+    <div><h2 id="calTitle">Calendar</h2><p>Scheduled calls, follow-ups and meetings — Africa/Addis_Ababa dates.</p></div>
+    <div class="queue-head-actions">
+      <button class="btn" id="calPrev">‹ Prev</button>
+      <button class="btn" id="calToday">Today</button>
+      <button class="btn" id="calNext">Next ›</button>
+    </div>
+  </div>
+  <div class="cal-wrap">
+    <div class="cal-grid" id="calGrid" role="grid" aria-label="Month calendar"></div>
+    <div class="cal-side">
+      <div class="cal-side-head" id="calSideTitle">Select a day</div>
+      <div id="calDayList"><div class="empty">Pick a date to see scheduled calls and meetings.</div></div>
+    </div>
+  </div>
+  <div class="cal-legend">
+    <span><i class="cal-dot call"></i>Scheduled call / follow-up</span>
+    <span><i class="cal-dot meeting"></i>Meeting</span>
+  </div>
+</section>
+
+<div class="footer">Betsy's CRM stores records in your private team database.</div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="javascript/db.js"></script>
+<script src="javascript/guard.js"></script>
+<script src="javascript/calendar.js"></script>
+</body>
+</html>

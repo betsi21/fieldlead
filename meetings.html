@@ -13,6 +13,7 @@
   <a class="nav-link" href="index.html">Dashboard</a>
   <a class="nav-link" href="field-leads.html">Field Leads</a>
   <a class="nav-link" href="calls.html">Calls</a>
+  <a class="nav-link" href="calendar.html">Calendar</a>
   <a class="nav-link active" href="meetings.html" aria-current="page">Meetings &amp; Visits</a>
   <a class="nav-link" href="login.html" id="logoutBtn">Sign out</a>
 </nav>
@@ -21,14 +22,24 @@
 </header>
 
 <section class="section">
-  <div class="section-head"><div><h2>Meetings &amp; Visits</h2><p>Schedule and record meetings and site visits with leads.</p></div></div>
-  <div class="placeholder">Meeting and visit tracking is planned for a later stage. This area will list scheduled and completed meetings.</div>
+  <div class="section-head"><div><h2>Meetings &amp; Visits</h2><p>Scheduled and recorded meetings booked during calls.</p></div><span class="chip" id="meetingCount">0 meetings</span></div>
+  <div class="activity-list" id="meetingList"><div class="empty">Loading meetings…</div></div>
 </section>
 
-<div class="footer">Betsy's CRM stores records in this browser on this device. Export backups regularly.</div>
+<div class="footer">Betsy's CRM stores records in your private team database.</div>
 </div>
+
+<div class="modal-backdrop hidden" id="meetingModal">
+ <div class="modal" role="dialog" aria-modal="true" aria-labelledby="meetingModalTitle">
+  <div class="modal-head"><h2 id="meetingModalTitle">Meeting</h2><button class="icon-btn" id="closeMeetingModal" aria-label="Close">✕</button></div>
+  <div class="modal-body"><div id="meetingDetail"></div></div>
+ </div>
+</div>
+
+<div class="toast" id="toast" role="status"></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="javascript/db.js"></script>
 <script src="javascript/guard.js"></script>
+<script src="javascript/meetings.js"></script>
 </body>
 </html>

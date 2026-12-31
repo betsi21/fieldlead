@@ -13,6 +13,7 @@
   <a class="nav-link" href="index.html">Dashboard</a>
   <a class="nav-link" href="field-leads.html">Field Leads</a>
   <a class="nav-link active" href="calls.html" aria-current="page">Calls</a>
+  <a class="nav-link" href="calendar.html">Calendar</a>
   <a class="nav-link" href="meetings.html">Meetings &amp; Visits</a>
   <a class="nav-link" href="login.html" id="logoutBtn">Sign out</a>
 </nav>
@@ -40,6 +41,7 @@
     <select id="fltQueue" aria-label="Queue filter">
       <option value="">All queue items</option>
       <option value="callback">Scheduled callbacks</option>
+      <option value="scheduled">Calls scheduled today</option>
       <option value="high">High priority</option>
       <option value="followup">Follow-ups due</option>
       <option value="new">New contacts</option>
@@ -55,6 +57,11 @@
   <div class="queue-list" id="queueList"><div class="empty">Loading calling queue…</div></div>
 </section>
 
+<section class="section">
+  <div class="section-head"><div><h2>Today's Activity</h2><p>Calls already logged today — newest first.</p></div><span class="chip" id="activityCount">0 calls today</span></div>
+  <div class="activity-list" id="activityList"><div class="empty">No calls logged yet today.</div></div>
+</section>
+
 <section class="section hidden" id="allContactsSection">
   <div class="section-head"><div><h2>All contacts</h2><p>Everyone in the calling database — edit details or review history.</p></div><span class="chip" id="contactCount">0 contacts</span></div>
   <div class="table-scroll"><table class="pipeline-table" aria-label="All contacts">
@@ -67,15 +74,22 @@
 </section>
 
 <section class="section">
-  <div class="section-head"><div><h2>Call Script</h2><p>Your working script, stored privately for the team.</p></div></div>
+  <div class="section-head"><div><h2>Call scripts</h2><p>Saved scripts for the team — select one to preview or load it in the call workspace.</p></div></div>
   <div class="script-panel">
-    <div class="script-info" id="scriptInfo">Checking for an uploaded script…</div>
-    <div class="script-actions">
-      <button class="btn" id="btnScriptView" disabled>View</button>
-      <button class="btn" id="btnScriptDownload" disabled>Download</button>
-      <button class="btn soft" id="btnScriptUpload">Upload / replace PDF</button>
-      <input type="file" id="scriptInput" accept="application/pdf,.pdf" class="hidden">
+    <div class="script-controls">
+      <select id="scriptSelect" aria-label="Saved call scripts"></select>
+      <div class="script-info" id="scriptInfo"></div>
+      <div class="script-actions">
+        <button class="btn" id="btnScriptPreview">Preview</button>
+        <button class="btn" id="btnScriptDownload">Download</button>
+        <button class="btn soft" id="btnScriptUpload">Upload new</button>
+        <button class="btn soft" id="btnScriptReplace">Replace selected</button>
+        <button class="btn danger" id="btnScriptRemove">Remove</button>
+        <input type="file" id="scriptInput" accept="application/pdf,.pdf" class="hidden">
+        <input type="file" id="scriptReplaceInput" accept="application/pdf,.pdf" class="hidden">
+      </div>
     </div>
+    <iframe id="scriptPreview" class="script-preview hidden" title="Call script preview"></iframe>
   </div>
 </section>
 
@@ -95,10 +109,18 @@
 <div class="footer">Betsy's CRM stores call records in your private team database.</div>
 </div>
 
-<div class="modal-backdrop hidden" id="callModal">
- <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="callModalTitle">
-  <div class="modal-head"><h2 id="callModalTitle">Log call</h2><button class="icon-btn" id="closeCallModal" aria-label="Close">✕</button></div>
-  <div class="modal-body">
+<div class="call-panel-backdrop hidden" id="callPanelWrap">
+ <div class="call-panel" id="callPanel" role="dialog" aria-modal="true" aria-labelledby="callModalTitle">
+  <div class="call-panel-head">
+   <div><h2 id="callModalTitle">Log call</h2><div class="call-panel-sub" id="callPanelSub"></div></div>
+   <div class="call-panel-actions">
+    <button class="btn" id="btnPanelScript" type="button">Script</button>
+    <button class="btn" id="btnPanelExpand" type="button">Expand</button>
+    <button class="icon-btn" id="closeCallModal" aria-label="Close">✕</button>
+   </div>
+  </div>
+  <div class="call-panel-body">
+   <div class="call-panel-main">
    <form id="callForm">
     <input type="hidden" id="callContactId">
     <div class="form-grid">
@@ -117,6 +139,10 @@
     <div id="outcomeDetails"></div>
     <div class="form-actions"><button type="button" class="btn" id="cancelCallForm">Cancel</button><button type="submit" class="btn primary" id="saveCall">Save call</button></div>
    </form>
+   </div>
+   <div class="call-panel-script hidden" id="panelScriptWrap">
+    <iframe id="panelScriptFrame" title="Call script"></iframe>
+   </div>
   </div>
  </div>
 </div>
@@ -186,13 +212,6 @@
     <div class="form-actions"><button type="button" class="btn" id="cancelTargets">Cancel</button><button type="submit" class="btn primary">Save targets</button></div>
    </form>
   </div>
- </div>
-</div>
-
-<div class="modal-backdrop hidden" id="scriptModal">
- <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="scriptModalTitle">
-  <div class="modal-head"><h2 id="scriptModalTitle">Call script</h2><button class="icon-btn" id="closeScriptModal" aria-label="Close">✕</button></div>
-  <div class="modal-body"><iframe id="scriptFrame" style="width:100%;height:65vh;border:1px solid var(--line);border-radius:11px"></iframe></div>
  </div>
 </div>
 

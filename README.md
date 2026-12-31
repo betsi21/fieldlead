@@ -10,8 +10,10 @@ Deployed on Vercel, connected to GitHub.
 ```
 index.html              Main dashboard (landing page)
 field-leads.html        Field Lead Collection app (pipeline, reports, sync)
-calls.html              Call Management (placeholder — later stage)
-meetings.html           Meetings & Visits (placeholder — later stage)
+calls.html              Call Management (daily queue, call workspace, reports)
+calendar.html           Calendar (scheduled calls, follow-ups, meetings)
+meetings.html           Meetings & Visits (list + detail view)
+login.html              Sign-in page (Supabase Auth, session per tab)
 css/style.css           All styles, including responsive media queries
 javascript/script.js    Lead app logic: CRUD, filters, pagination, modal, reports
 javascript/cloud.js     Supabase cloud sync (loaded only on field-leads.html)
@@ -19,7 +21,8 @@ README.md               This file
 ```
 
 All pages share the same top navigation: Dashboard · Field Leads · Calls ·
-Meetings & Visits. The active page is highlighted.
+Calendar · Meetings & Visits · Sign out. The active page is highlighted.
+All dates use the Africa/Addis_Ababa calendar (UTC+3).
 
 Script load order on `field-leads.html` matters:
 `javascript/script.js` → Supabase CDN → `javascript/cloud.js`.
