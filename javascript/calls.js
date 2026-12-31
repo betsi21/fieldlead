@@ -56,6 +56,11 @@ function addisEOD() { // last millisecond of today in Addis Ababa
 function addisDayRange(dateStr) { // 'YYYY-MM-DD' → ISO start/end in Addis time
   return { start: new Date(dateStr + 'T00:00:00+03:00').toISOString(), end: new Date(dateStr + 'T23:59:59.999+03:00').toISOString() };
 }
+function addisDayPlus(dayStr, n) { // 'YYYY-MM-DD' + n calendar days → 'YYYY-MM-DD'
+  const [y, m, d] = dayStr.split('-').map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d + n));
+  return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`;
+}
 function dateValue(v) { if (!v) return null; const d = new Date(v); return isNaN(d) ? null : d; }
 const DISP_OPTS = { timeZone: TZ, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
 const DISP_DATE_OPTS = { timeZone: TZ, month: 'short', day: 'numeric', year: 'numeric' };
@@ -140,20 +145,24 @@ function isInterestedFollowup(c) {
   return !!interested && isCallable(c) &&
     (c.next_action === 'callback' || (c.next_action_at && new Date(c.next_action_at).getTime() <= addisEOD().getTime()));
 }
-/* selection priority: overdue/due callbacks → calls scheduled today →
-   high priority → interested follow-ups → other due follow-ups →
-   new contacts → retries actually due. Field verification is never
-   auto-selected (manual add only). */
+/* selection priority: overdue callbacks/follow-ups → due-today
+   callbacks/follow-ups → calls scheduled today → high priority →
+   interested follow-ups → other follow-ups → new contacts → retries.
+   Field verification is never auto-selected (manual add only). */
 function selectionOrder(c) {
   const e = queueEntry(c);
   if (!e || e.kind === 'verify') return null;
-  if (e.kind === 'callback') return 0;
-  if (e.kind === 'scheduled') return 1;
-  if (e.kind === 'high') return 2;
-  if (isInterestedFollowup(c)) return 3;
-  if (e.kind === 'followup') return 4;
-  if (e.kind === 'new') return 5;
-  if (e.kind === 'retry') return 6;
+  const t = addisToday();
+  const od = c.next_action_at ? addisDayStr(new Date(c.next_action_at)) : null;
+  const dated = ['callback', 'followup', 'scheduled'].includes(e.kind) && od;
+  if (dated && od < t) return 0;                    // overdue scheduled work
+  if (dated && od === t && e.kind !== 'scheduled') return 1; // due today
+  if (e.kind === 'scheduled') return 2;              // call assigned for today
+  if (e.kind === 'high') return 3;
+  if (isInterestedFollowup(c)) return 4;
+  if (e.kind === 'followup') return 5;
+  if (e.kind === 'new') return 6;
+  if (e.kind === 'retry') return 7;
   return null;
 }
 function eligibleSorted() {
@@ -367,23 +376,36 @@ async function syncFieldLeads() {
   } catch (e) { console.warn('lead sync failed', e); }
 }
 
-/* ---------- retry engine ---------- */
+/* ---------- retry engine ----------
+   Rule: up to 3 unanswered attempts per calling day. Once a calling day
+   has 3 unanswered attempts, the next round opens 3 calendar days later
+   (attempt day counts as day 1 → eligible on day 3, e.g. Dec 30 → Jan 1).
+   9 unanswered attempts in the current streak → field verification.
+   The latest attempt is authoritative: any answered outcome ends the
+   unanswered streak, so older no-answers can never re-admit a contact. */
 function unansweredFor(c) {
-  return attempts.filter(a => a.contact_id === c.id && UNANSWERED.has(a.outcome) &&
-    (!c.retry_reset_at || a.attempted_at > c.retry_reset_at))
+  const mine = attempts.filter(a => a.contact_id === c.id)
     .sort((x, y) => new Date(x.attempted_at) - new Date(y.attempted_at));
+  // current unanswered streak = unanswered attempts after the most recent
+  // answered/other outcome (and after any manual retry reset)
+  let cutoff = c.retry_reset_at ? new Date(c.retry_reset_at).getTime() : -Infinity;
+  for (const a of mine) {
+    if (!UNANSWERED.has(a.outcome)) cutoff = Math.max(cutoff, new Date(a.attempted_at).getTime());
+  }
+  return mine.filter(a => UNANSWERED.has(a.outcome) && new Date(a.attempted_at).getTime() > cutoff);
 }
 function retryInfo(c) {
   const list = unansweredFor(c), n = list.length;
   if (n >= 9) return { count: n, stage: 3, stageName: 'Field verification', nextDue: null, attemptsLeft: 0 };
-  const stage = Math.floor(n / 3), inStage = n % 3;
-  let anchor;
-  if (stage === 0) anchor = list[0] ? new Date(list[0].attempted_at) : new Date();
-  else { anchor = new Date(list[stage * 3 - 1].attempted_at); anchor.setDate(anchor.getDate() + 3); }
-  const [h, m] = RETRY_SLOTS[inStage].split(':');
-  anchor.setHours(+h, +m, 0, 0);
-  const names = ['Initial attempts (day 1)', 'First retry (+3 days)', 'Second retry (+6 days)'];
-  return { count: n, stage, stageName: names[stage], nextDue: anchor, attemptsLeft: 9 - n };
+  const latest = lastOutcome(c);
+  let nextDue = null, inRound = 0;
+  if (latest && UNANSWERED.has(latest.outcome)) {
+    const day = addisDayStr(new Date(latest.attempted_at));
+    inRound = list.filter(a => addisDayStr(new Date(a.attempted_at)) === day).length;
+    // <3 unanswered today → still callable today; ==3 → next round in 3 days
+    nextDue = inRound >= 3 ? new Date(addisDayPlus(day, 2) + 'T09:30:00+03:00') : new Date(latest.attempted_at);
+  }
+  return { count: n, stage: Math.floor(n / 3), stageName: inRound >= 3 ? 'Retry round' : 'Calling day', nextDue, attemptsLeft: 9 - n };
 }
 function lastOutcome(c) {
   const mine = attempts.filter(a => a.contact_id === c.id).sort((x, y) => new Date(y.attempted_at) - new Date(x.attempted_at));
@@ -408,7 +430,7 @@ function queueEntry(c) {
   if (c.priority === 'High' && isCallable(c)) return { rank: 2, kind: 'high' };
   if (fuDue && isCallable(c)) return { rank: 3, kind: 'followup' };
   if (fresh && isCallable(c)) return { rank: 4, kind: 'new' };
-  if (retryDue) return { rank: 5, kind: 'retry' };
+  if (retryDue && isCallable(c)) return { rank: 5, kind: 'retry' };
   return null;
 }
 const KIND_LABEL = { callback: 'Scheduled callback', scheduled: 'Call scheduled today', high: 'High priority', followup: 'Follow-up due', new: 'New contact', retry: 'Unanswered retry', verify: 'Field verification', waiting: 'Waiting for inbound' };
@@ -1122,4 +1144,15 @@ $('repFrom').value = addisToday(); $('repTo').value = addisToday();
   const cid = new URLSearchParams(location.search).get('contact');
   if (cid && contacts.some(c => c.id === cid)) openCallModal(cid);
 })();
+// test hook: exposes pure queue/retry logic for offline verification
+if (typeof window !== 'undefined') window.BetsyTest = {
+  retryInfo, unansweredFor, queueEntry, selectionOrder, eligibleSorted,
+  isInterestedFollowup, hasUsablePhone, phoneInfo, actionDue,
+  addisDayStr, addisToday, addisEOD, addisDayPlus,
+  get contacts() { return contacts; }, set contacts(v) { contacts = v; },
+  get attempts() { return attempts; }, set attempts(v) { attempts = v; },
+  get meetings() { return meetings; }, set meetings(v) { meetings = v; },
+  get dailyQueue() { return dailyQueue; }, set dailyQueue(v) { dailyQueue = v; },
+  refreshDailyQueue, fillQueue, renderAll
+};
 })();

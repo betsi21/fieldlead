@@ -22,7 +22,7 @@
 .queue-item.rank-1{border-left:4px solid #b3541e}
 .queue-item.rank-2{border-left:4px solid #8a641e}
 .queue-item.rank-4{border-left:4px solid #5b7fa6}
-.queue-item.rank-5{border-left:4px solid #a33b32;background:#fffaf9}
+.queue-item.rank-5{border-left:4px solid #7a6aa8}
 .queue-kind{flex:0 0 auto;font-size:10px;font-weight:750;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);padding-top:3px;min-width:86px}
 .queue-main{flex:1;min-width:0}
 .queue-title{font-size:14px}
