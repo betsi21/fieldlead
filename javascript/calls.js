@@ -271,32 +271,95 @@ function findContactMatch(cand, pool) {
   const bkey = normText(cand.building_name);
   return pool.find(c => normText(c.building_name) === bkey && !digits(c.phone) && !digits(cand.phone)) || null;
 }
-async function upsertContactRows(rows) {
-  const toInsert = [], toUpdate = [];
-  for (const cand of rows) {
-    const m = findContactMatch(cand, contacts);
-    if (m) {
-      const patch = {}, srcs = Array.isArray(m.sources) ? [...m.sources] : [];
-      if (cand.source && !srcs.includes(cand.source)) srcs.push(cand.source);
-      for (const k of ['building_type', 'area', 'contact_name', 'role', 'phone', 'notes', 'next_action_at']) {
-        if (!m[k] && cand[k]) patch[k] = cand[k];
-      }
-      if (srcs.length !== (m.sources || []).length) patch.sources = srcs;
-      if (cand.priority && m.priority === 'Medium' && cand.priority !== 'Medium') patch.priority = cand.priority;
-      if (cand.source === 'field_leads' && !m.last_call_at && cand.next_action_at) patch.next_action_at = cand.next_action_at;
-      if (Object.keys(patch).length) { patch.id = m.id; toUpdate.push(patch); }
-    } else toInsert.push(cand);
+/* ---------- import reconciliation ----------
+   Match order for an imported row:
+   1. phone digits (phonesMatch) — exactly one hit merges, several → review
+   2. building + contact name — exactly one hit merges, several → review
+   3. building-only — ONLY when exactly one same-building contact has no
+      usable phone and no conflicting contact name (repairs rows that were
+      imported earlier with phone/contact_name = null)
+   Anything else inserts as a new contact. Ambiguous rows are never guessed. */
+function importPhonePatch(m, cand) {
+  const cDig = digits(cand.phone);
+  if (!cDig) return {};
+  const mInfo = phoneInfo(m);
+  if (m.phone === cand.phone) return {};
+  if (!digits(m.phone) || mInfo.status === 'invalid') return { phone: cand.phone }; // repair missing/invalid
+  return {}; // a usable existing number is never overwritten
+}
+function planImportRow(cand, pool) {
+  const cDig = digits(cand.phone);
+  const bKey = normText(cand.building_name);
+  const nKey = normText(cand.contact_name);
+  const ambiguous = (matches, reason) => ({
+    action: 'ambiguous', reason,
+    info: {
+      building_name: cand.building_name, contact_name: cand.contact_name,
+      phone: cand.phone, reason,
+      candidates: matches.map(c => ({ id: c.id, building_name: c.building_name, contact_name: c.contact_name, phone: c.phone }))
+    }
+  });
+  if (cDig) {
+    const pm = pool.filter(c => phonesMatch(c.phone, cand.phone));
+    if (pm.length === 1) return buildImportUpdate(pm[0], cand, 'phone');
+    if (pm.length > 1) return ambiguous(pm, 'multiple contacts share this phone number');
   }
-  if (toInsert.length) {
-    const { data, error } = await db.from('contacts').insert(toInsert).select();
+  const sameBuilding = pool.filter(c => normText(c.building_name) === bKey);
+  if (nKey) {
+    const bm = sameBuilding.filter(c => normText(c.contact_name) === nKey);
+    if (bm.length === 1) return buildImportUpdate(bm[0], cand, 'building+contact');
+    if (bm.length > 1) return ambiguous(bm, 'multiple contacts share building and contact name');
+  }
+  const phoneless = sameBuilding.filter(c =>
+    !hasUsablePhone(c) && (!nKey || !normText(c.contact_name) || normText(c.contact_name) === nKey));
+  if (phoneless.length === 1) return buildImportUpdate(phoneless[0], cand, 'building (single phoneless match)');
+  if (phoneless.length > 1) return ambiguous(phoneless, 'multiple phoneless contacts in this building');
+  return { action: 'insert' };
+}
+function buildImportUpdate(m, cand, basis) {
+  const patch = {};
+  for (const k of ['building_type', 'area', 'contact_name', 'role']) {
+    if (!m[k] && cand[k]) patch[k] = cand[k];
+  }
+  if (!m.notes && cand.notes) patch.notes = cand.notes;
+  Object.assign(patch, importPhonePatch(m, cand));
+  if (cand.priority && m.priority === 'Medium' && cand.priority !== 'Medium') patch.priority = cand.priority;
+  const srcs = Array.isArray(m.sources) ? [...m.sources] : [];
+  if (cand.source && !srcs.includes(cand.source)) { srcs.push(cand.source); patch.sources = srcs; }
+  // merge import metadata into extra.import without touching extra.lead etc.
+  const meta = cand.extra && cand.extra.import;
+  const phoneConflict = digits(cand.phone) && phoneInfo(m).status === 'ok' && !phonesMatch(m.phone, cand.phone);
+  if ((meta && Object.keys(meta).length) || phoneConflict) {
+    const ex = { ...(m.extra || {}) };
+    ex.import = { ...((m.extra && m.extra.import) || {}), ...(meta || {}) };
+    if (phoneConflict) ex.import.alt_phone = cand.phone; // kept for review, existing number preserved
+    if (JSON.stringify(ex) !== JSON.stringify(m.extra || {})) patch.extra = ex;
+  }
+  if (!Object.keys(patch).length) return { action: 'identical', match: m, basis };
+  return { action: 'update', match: m, patch, basis };
+}
+async function reconcileImportRows(cands, skipped = []) {
+  const res = { inserted: 0, updated: 0, identical: 0, ambiguous: [], invalid: [...skipped] };
+  for (const cand of cands) {
+    const plan = planImportRow(cand, contacts);
+    if (plan.action === 'ambiguous') { res.ambiguous.push(plan.info); continue; }
+    if (plan.action === 'identical') { res.identical++; continue; }
+    if (plan.action === 'insert') {
+      const { data, error } = await db.from('contacts').insert(cand).select();
+      if (error) throw error;
+      const row = (data && data[0]) || cand;
+      contacts.push(row.id ? row : { ...cand, id: row.id || cand.id });
+      res.inserted++;
+      continue;
+    }
+    const patch = { ...plan.patch, id: plan.match.id };
+    const { data, error } = await db.from('contacts').update(patch).eq('id', patch.id).select().single();
     if (error) throw error;
-    contacts.push(...(data || []));
+    const i = contacts.findIndex(c => c.id === patch.id);
+    if (i >= 0) contacts[i] = data || { ...contacts[i], ...patch };
+    res.updated++;
   }
-  for (const p of toUpdate) {
-    const { data, error } = await db.from('contacts').update(p).eq('id', p.id).select().single();
-    if (!error && data) { const i = contacts.findIndex(c => c.id === p.id); if (i >= 0) contacts[i] = data; }
-  }
-  return { inserted: toInsert.length, merged: toUpdate.length };
+  return res;
 }
 /* Sync contacts that originated from Field Leads.
    Dedupe order: extra.lead_id (exact) → phone → building+contact.
@@ -775,14 +838,26 @@ function openHistory(id) {
 /* ---------- import ---------- */
 const HEADER_ALIASES = {
   phone: ['phone', 'phone number', 'phonenumber', 'tel', 'telephone', 'mobile', 'contact phone', 'number'],
-  building_name: ['building', 'building name', 'building_name', 'company', 'property', 'buildingname'],
-  contact_name: ['contact', 'contact person', 'contact name', 'contact_person', 'contactname', 'person', 'name'],
+  building_name: ['building', 'building name', 'building_name', 'company', 'property', 'buildingname', 'building name '],
+  contact_name: ['contact', 'contact person', 'contact name', 'contact_name', 'contact_person', 'contactname', 'person', 'name'],
   role: ['role', 'position', 'title', 'designation'],
   area: ['area', 'location', 'city', 'address', 'woreda', 'subcity'],
   building_type: ['type', 'building type', 'building_type', 'category'],
   priority: ['priority', 'pri'],
-  notes: ['notes', 'note', 'comments', 'comment', 'remarks']
+  notes: ['notes', 'note', 'comments', 'comment', 'remarks'],
+  // extra spreadsheet columns — preserved as metadata, never mapped to call history
+  contact_status: ['contact status', 'contact_status', 'status', 'contact state'],
+  date_called: ['date called', 'date_called', 'last called', 'called date', 'date of call', 'called on'],
+  called_by: ['called by', 'called_by', 'caller', 'calledby'],
+  data_code: ['data code', 'data_code', 'code', 'reference', 'ref']
 };
+/* Header cells and aliases are both run through norm(), so 'Phone Number',
+   'phone_number' and 'PhoneNumber' all resolve to the same field. */
+const HEADER_LOOKUP = {};
+for (const [k, list] of Object.entries(HEADER_ALIASES)) {
+  for (const a of list) { const n = normHeader(a); if (HEADER_LOOKUP[n] === undefined) HEADER_LOOKUP[n] = k; }
+}
+function normHeader(h) { return String(h || '').toLowerCase().trim().replace(/[\s\-]+/g, '_'); }
 function parseDelimited(text) {
   const rows = []; let row = [], cur = '', q = false;
   for (let i = 0; i < text.length; i++) {
@@ -803,34 +878,44 @@ function parseDelimited(text) {
   if (row.some(v => String(v).trim() !== '')) rows.push(row);
   return rows;
 }
+const IMPORT_META_KEYS = ['contact_status', 'date_called', 'called_by', 'data_code'];
 function rowsToContacts(rows) {
-  if (!rows.length) return [];
-  const norm = h => String(h || '').toLowerCase().trim().replace(/[\s\-]+/g, '_');
-  const header = rows[0].map(norm);
-  const isHeader = header.some(h => Object.values(HEADER_ALIASES).flat().includes(h));
+  const skipped = [];
+  if (!rows.length) return { rows: [], skipped };
+  const header = rows[0].map(normHeader);
+  const isHeader = header.some(h => HEADER_LOOKUP[h] !== undefined);
   const mapIdx = {};
   if (isHeader) {
-    header.forEach((h, i) => { for (const [k, aliases] of Object.entries(HEADER_ALIASES)) if (aliases.includes(h) && mapIdx[k] === undefined) mapIdx[k] = i; });
+    header.forEach((h, i) => { const k = HEADER_LOOKUP[h]; if (k !== undefined && mapIdx[k] === undefined) mapIdx[k] = i; });
   }
   const dataRows = isHeader ? rows.slice(1) : rows;
   const pos = ['phone', 'building_name', 'contact_name', 'role', 'area', 'building_type', 'priority', 'notes'];
-  return dataRows.map(r => {
+  const out = [];
+  dataRows.forEach((r, idx) => {
+    if (r.every(v => String(v == null ? '' : v).trim() === '')) return; // blank row — not counted
+    const rowNo = idx + (isHeader ? 2 : 1);
     const get = k => {
       if (isHeader) { const i = mapIdx[k]; return i === undefined ? '' : (r[i] || ''); }
       return r[pos.indexOf(k)] || '';
     };
+    const building = String(get('building_name')).trim();
+    if (!building) { skipped.push({ row: rowNo, reason: 'missing building name', preview: r.slice(0, 4).map(v => String(v == null ? '' : v).trim()).filter(Boolean).join(' | ') }); return; }
     const pri = String(get('priority')).toLowerCase();
-    return {
+    const import_meta = {};
+    for (const k of IMPORT_META_KEYS) { const v = String(get(k)).trim(); if (v) import_meta[k] = v; }
+    out.push({
       phone: String(get('phone')).trim() || null,
-      building_name: String(get('building_name')).trim(),
+      building_name: building,
       contact_name: String(get('contact_name')).trim() || null,
       role: String(get('role')).trim() || null,
       area: String(get('area')).trim() || null,
       building_type: String(get('building_type')).trim() || null,
       priority: pri.startsWith('high') ? 'High' : pri.startsWith('low') ? 'Low' : pri.includes('medium') && pri.includes('low') ? 'Medium-low' : 'Medium',
-      notes: String(get('notes')).trim() || null
-    };
-  }).filter(x => x.building_name);
+      notes: String(get('notes')).trim() || null,
+      import_meta
+    });
+  });
+  return { rows: out, skipped };
 }
 async function doImport() {
   const source = $('impSource').value;
@@ -855,10 +940,28 @@ async function doImport() {
       if (!res.ok) throw new Error('Sheet fetch failed (' + res.status + ')');
       rows = parseDelimited(await res.text());
     } else { $('impResult').textContent = 'Choose a file, paste rows, or enter a published Google Sheets CSV link.'; return; }
-    const cands = rowsToContacts(rows).map(c => ({ ...c, source, status: 'new', next_action: 'call', sources: [source] }));
-    if (!cands.length) { $('impResult').textContent = 'No valid rows found — each row needs at least a building name.'; return; }
-    const r = await upsertContactRows(cands);
-    $('impResult').textContent = `Done (${label}): ${r.inserted} new contacts added, ${r.merged} existing contacts updated/merged.`;
+    const parsed = rowsToContacts(rows);
+    const cands = parsed.rows.map(c => {
+      const { import_meta, ...rest } = c;
+      return {
+        ...rest, source, status: 'new', next_action: 'call', sources: [source],
+        extra: import_meta && Object.keys(import_meta).length
+          ? { import: { ...import_meta, imported_at: new Date().toISOString() } }
+          : {}
+      };
+    });
+    if (!cands.length && !parsed.skipped.length) { $('impResult').textContent = 'No valid rows found — each row needs at least a building name.'; return; }
+    const r = await reconcileImportRows(cands, parsed.skipped);
+    let msg = `Done (${label}): ${r.inserted} new, ${r.updated} updated, ${r.identical} already identical, ${r.invalid.length} skipped, ${r.ambiguous.length} need review.`;
+    if (r.ambiguous.length) {
+      msg += ' Review: ' + r.ambiguous.slice(0, 4).map(a =>
+        `${a.building_name}${a.contact_name ? ' / ' + a.contact_name : ''}${a.phone ? ' · ' + a.phone : ''} (${a.reason}; matches: ${a.candidates.map(c => c.building_name + (c.contact_name ? ' / ' + c.contact_name : '')).join('; ')})`
+      ).join(' | ') + (r.ambiguous.length > 4 ? ` +${r.ambiguous.length - 4} more` : '');
+    }
+    if (r.invalid.length) {
+      msg += ' Skipped: ' + r.invalid.slice(0, 4).map(s => `row ${s.row} (${s.reason})`).join(', ') + (r.invalid.length > 4 ? '…' : '');
+    }
+    $('impResult').textContent = msg;
     await loadAll();
   } catch (err) {
     $('impResult').textContent = 'Import failed: ' + err.message + (label === 'Google Sheet' ? ' — the sheet must be published to the web (File → Share → Publish to web → CSV).' : '');
@@ -1153,6 +1256,7 @@ if (typeof window !== 'undefined') window.BetsyTest = {
   get attempts() { return attempts; }, set attempts(v) { attempts = v; },
   get meetings() { return meetings; }, set meetings(v) { meetings = v; },
   get dailyQueue() { return dailyQueue; }, set dailyQueue(v) { dailyQueue = v; },
-  refreshDailyQueue, fillQueue, renderAll
+  refreshDailyQueue, fillQueue, renderAll,
+  rowsToContacts, planImportRow, reconcileImportRows
 };
 })();
