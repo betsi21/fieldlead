@@ -114,7 +114,7 @@
   <div class="call-panel-head">
    <div><h2 id="callModalTitle">Log call</h2><div class="call-panel-sub" id="callPanelSub"></div></div>
    <div class="call-panel-actions">
-    <button class="btn" id="btnPanelScript" type="button">Script</button>
+    <button class="btn" id="btnPanelScript" type="button">Open script</button>
     <button class="btn" id="btnPanelExpand" type="button">Expand</button>
     <button class="icon-btn" id="closeCallModal" aria-label="Close">✕</button>
    </div>
@@ -141,6 +141,7 @@
    </form>
    </div>
    <div class="call-panel-script hidden" id="panelScriptWrap">
+    <button class="icon-btn panel-script-close" id="btnPanelScriptClose" aria-label="Close script" type="button">✕</button>
     <iframe id="panelScriptFrame" title="Call script"></iframe>
    </div>
   </div>

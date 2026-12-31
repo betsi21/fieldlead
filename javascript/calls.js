@@ -579,6 +579,7 @@ function openCallModal(contactId) {
   renderOutcomeDetails();
   $('callModalTitle').textContent = c ? `Log call — ${c.building_name}` : 'Log call';
   $('callPanelSub').textContent = c ? [c.contact_name, c.phone].filter(Boolean).join(' · ') : '';
+  resetPanelScript();
   $('callPanelWrap').classList.remove('hidden');
   setTimeout(() => $('callOutcome').focus(), 50);
 }
@@ -586,7 +587,7 @@ function forceCloseCallPanel() {
   callFormDirty = false;
   $('callPanelWrap').classList.add('hidden');
   $('callPanel').classList.remove('expanded');
-  $('panelScriptWrap').classList.add('hidden');
+  resetPanelScript();
   $('panelScriptFrame').src = 'about:blank';
 }
 function closeCallModal() {
@@ -926,14 +927,19 @@ async function removeScript() {
   await saveScripts(); renderScriptInfo(); toast('Script removed');
 }
 /* Script inside the call workspace panel */
+function resetPanelScript() {
+  $('panelScriptWrap').classList.add('hidden');
+  $('btnPanelScript').textContent = 'Open script';
+}
 async function togglePanelScript() {
   const wrap = $('panelScriptWrap');
-  if (!wrap.classList.contains('hidden')) { wrap.classList.add('hidden'); return; }
+  if (!wrap.classList.contains('hidden')) { resetPanelScript(); return; }
   const s = selectedScript();
   if (!s) { toast('No call script uploaded yet — add one in the Call scripts section.'); return; }
   const url = await scriptSignedUrl(s); if (!url) return;
   $('panelScriptFrame').src = url;
   wrap.classList.remove('hidden');
+  $('btnPanelScript').textContent = 'Close script';
 }
 
 /* ---------- reports ---------- */
@@ -1040,7 +1046,13 @@ $('closeImportModal').onclick = $('cancelImport').onclick = () => $('importModal
 $('closeHistoryModal').onclick = () => $('historyModal').classList.add('hidden');
 $('closeTargetsModal').onclick = $('cancelTargets').onclick = () => $('targetsModal').classList.add('hidden');
 $('btnPanelScript').onclick = togglePanelScript;
+$('btnPanelScriptClose').onclick = resetPanelScript;
 $('btnPanelExpand').onclick = () => $('callPanel').classList.toggle('expanded');
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || $('callPanelWrap').classList.contains('hidden')) return;
+  if (!$('panelScriptWrap').classList.contains('hidden')) { resetPanelScript(); return; }
+  closeCallModal();
+});
 $('callForm').addEventListener('input', () => { callFormDirty = true; });
 $('callOutcome').addEventListener('change', renderOutcomeDetails);
 $('callAnsweredBy').addEventListener('change', () => { $('answeredByOtherWrap').style.display = $('callAnsweredBy').value === 'Other' ? '' : 'none'; });
