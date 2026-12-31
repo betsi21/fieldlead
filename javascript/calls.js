@@ -217,6 +217,29 @@ function refreshDailyQueue() {
   fillQueue();
   if (JSON.stringify(dailyQueue) !== before) saveDailyQueue();
 }
+/* Kinds that represent due work (or a manually added field visit) and are
+   always preserved when the daily target changes. 'high' and 'new' are
+   discretionary fillers — 'new' cold prospects are trimmed first. */
+const MANDATORY_KINDS = new Set(['callback', 'scheduled', 'followup', 'retry']);
+function setDailyTarget(v) {
+  dailyQueue.target = clampQueueTarget(v);
+  refreshDailyQueue(); // correct date + fill up to the new target (add-only)
+  const keep = [], discretionary = [];
+  for (const id of dailyQueue.ids) {
+    const c = contacts.find(x => x.id === id);
+    if (!c) continue;
+    const e = queueEntry(c);
+    if (!e) continue; // no longer eligible — drop
+    if (e.kind === 'verify' || MANDATORY_KINDS.has(e.kind)) keep.push(id);
+    else discretionary.push({ id, o: selectionOrder(c) ?? 99 });
+  }
+  discretionary.sort((a, b) => a.o - b.o);
+  const room = Math.max(0, dailyQueue.target - keep.length);
+  dailyQueue.ids = [...keep, ...discretionary.slice(0, room).map(d => d.id)];
+  // trimmed contacts are NOT dismissed — they stay eligible for manual add
+  // and for tomorrow's queue; only today's membership changes.
+  saveDailyQueue();
+}
 function addToQueue(id) {
   const c = contacts.find(x => x.id === id);
   const e = c && queueEntry(c);
@@ -1222,8 +1245,8 @@ $('targetsForm').addEventListener('submit', async e => {
   e.preventDefault();
   targets = { attempts: +$('tgtAttempts').value || 15, max: +$('tgtMax').value || 20, meaningful: +$('tgtMeaningful').value || 3 };
   await saveTargets();
-  dailyQueue.target = clampQueueTarget($('tgtQueue').value);
-  saveDailyQueue(); refreshDailyQueue(); renderAll();
+  setDailyTarget($('tgtQueue').value);
+  renderAll();
   $('targetsModal').classList.add('hidden'); toast('Targets saved');
 });
 $('btnViewAll').onclick = () => {
@@ -1271,6 +1294,6 @@ if (typeof window !== 'undefined') window.BetsyTest = {
   get meetings() { return meetings; }, set meetings(v) { meetings = v; },
   get dailyQueue() { return dailyQueue; }, set dailyQueue(v) { dailyQueue = v; },
   refreshDailyQueue, fillQueue, renderAll,
-  rowsToContacts, planImportRow, reconcileImportRows
+  rowsToContacts, planImportRow, reconcileImportRows, setDailyTarget
 };
 })();

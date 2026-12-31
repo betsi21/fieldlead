@@ -234,6 +234,102 @@ const isoAt = (dayStr, hhmm) => new Date(dayStr + 'T' + hhmm + ':00+03:00').toIS
     check('eod is end of today Addis', T.addisDayStr(eod) === today);
   }
 
+  /* ===== 9. Daily target changes ===== */
+  console.log('\n9. setDailyTarget — mandatory preserved, cold prospects trimmed');
+  {
+    const yest = T.addisDayPlus(today, -1);
+    // 4 mandatory-kind contacts that actually get queued + 1 retry that ranks last
+    const mand = [
+      mkContact({ building_name: 'M-CB-OD', next_action: 'callback', next_action_at: isoAt(yest, '09:00') }),
+      mkContact({ building_name: 'M-CB-TD', next_action: 'callback', next_action_at: isoAt(today, '10:00') }),
+      mkContact({ building_name: 'M-SCHED', next_action: 'call', next_action_at: isoAt(today, '11:00') }),
+      mkContact({ building_name: 'M-FU', next_action: null, next_action_at: isoAt(today, '14:00') }),
+      mkContact({ building_name: 'M-RETRY' })
+    ];
+    T.attempts = [mkAttempt(mand[4].id, 'no_answer', -2, 9), mkAttempt(mand[4].id, 'busy', -2, 13), mkAttempt(mand[4].id, 'no_answer', -2, 16)];
+    const highs = [mkContact({ building_name: 'H-1', priority: 'High' }), mkContact({ building_name: 'H-2', priority: 'High' })];
+    const news = [];
+    for (let i = 1; i <= 30; i++) news.push(mkContact({ building_name: 'New ' + String(i).padStart(2, '0') }));
+    T.contacts = [...mand, ...highs, ...news];
+    T.dailyQueue = { date: today, target: 20, ids: [], dismissed: [] }; // target clamps to QUEUE_MAX=20
+    T.refreshDailyQueue();
+    check('target fills to 20 (clamp max)', T.dailyQueue.ids.length === 20, T.dailyQueue.ids.length);
+    check('4 dated mandatory + 2 high + 14 new selected; retry waits (rank 7)',
+      mand.slice(0, 4).every(c => T.dailyQueue.ids.includes(c.id)) &&
+      highs.every(c => T.dailyQueue.ids.includes(c.id)) &&
+      !T.dailyQueue.ids.includes(mand[4].id));
+
+    T.setDailyTarget(10);
+    const ids10 = [...T.dailyQueue.ids];
+    check('target 20→10 → exactly 10', ids10.length === 10, ids10.length);
+    check('all queued mandatory kept', mand.slice(0, 4).every(c => ids10.includes(c.id)));
+    check('high-priority kept over new', highs.every(c => ids10.includes(c.id)));
+    check('cold new trimmed to fill remainder', ids10.filter(id => news.some(c => c.id === id)).length === 4);
+    check('kept new are top of selection order', ['New 01', 'New 02', 'New 03', 'New 04'].every(n => ids10.includes(news.find(c => c.building_name === n).id)));
+    check('no duplicates', new Set(ids10).size === ids10.length);
+    check('trimmed contacts NOT dismissed', news.slice(4).every(c => !T.dailyQueue.dismissed.includes(c.id)));
+
+    // target cannot go below 10 (clamp) — reducing to 10 keeps mandatory + tops up
+    T.setDailyTarget(3); // clamps to 10
+    check('target clamps to min 10 → refills to 10', T.dailyQueue.ids.length === 10, T.dailyQueue.ids.length);
+    check('mandatory still all present at min target', mand.slice(0, 4).every(c => T.dailyQueue.ids.includes(c.id)));
+
+    // raise target → refills by selection order
+    T.setDailyTarget(15);
+    check('target 3→15 refills to 15', T.dailyQueue.ids.length === 15, T.dailyQueue.ids.length);
+    check('refill includes previously trimmed new contacts', news.slice(4, 9).every(c => T.dailyQueue.ids.includes(c.id)));
+
+    // a later refresh must not undo the trim
+    T.refreshDailyQueue();
+    check('re-render refresh keeps trimmed membership', T.dailyQueue.ids.length === 15);
+
+    // mandatory work exceeding the target is fully retained:
+    // 12 dated/mandatory contacts + 3 new, target 15 → trim to 10 keeps all 12
+    const mand12 = [];
+    for (let i = 0; i < 12; i++) {
+      mand12.push(mkContact({
+        building_name: 'X-M' + String(i).padStart(2, '0'),
+        next_action: i % 2 ? 'call' : 'callback',
+        next_action_at: isoAt(i % 3 === 0 ? yest : today, '09:00')
+      }));
+    }
+    const fewNew = [mkContact({ building_name: 'X-N1' }), mkContact({ building_name: 'X-N2' }), mkContact({ building_name: 'X-N3' })];
+    T.contacts = [...mand12, ...fewNew]; T.attempts = [];
+    T.dailyQueue = { date: today, target: 15, ids: [], dismissed: [] };
+    T.refreshDailyQueue();
+    check('12 mandatory + 3 new → 15 queued', T.dailyQueue.ids.length === 15, T.dailyQueue.ids.length);
+    T.setDailyTarget(10);
+    check('mandatory 12 > target 10 → all 12 mandatory kept', T.dailyQueue.ids.length === 12 && mand12.every(c => T.dailyQueue.ids.includes(c.id)), T.dailyQueue.ids.length);
+
+    // only-new pool: reduce then increase
+    T.contacts = news.slice(0, 18); T.attempts = [];
+    T.dailyQueue = { date: today, target: 15, ids: [], dismissed: [] };
+    T.refreshDailyQueue();
+    check('18 new, target 15 → 15 queued', T.dailyQueue.ids.length === 15);
+    T.setDailyTarget(10);
+    check('target 15→10 keeps top 10 new', T.dailyQueue.ids.length === 10 && T.dailyQueue.ids.every(id => ['New 01', 'New 02', 'New 03', 'New 04', 'New 05', 'New 06', 'New 07', 'New 08', 'New 09', 'New 10'].includes(T.contacts.find(c => c.id === id).building_name)));
+    T.setDailyTarget(15);
+    check('target 10→15 refills to 15', T.dailyQueue.ids.length === 15);
+
+    // dismissed stays dismissed through target changes
+    const dismissedId = T.dailyQueue.ids[0];
+    T.dailyQueue.dismissed.push(dismissedId);
+    T.setDailyTarget(10);
+    check('dismissed contact not re-added after trim+refill', !T.dailyQueue.ids.includes(dismissedId) && T.dailyQueue.ids.length === 10);
+
+    // manually-added field-verification contact survives trim
+    const fv = mkContact({ building_name: 'FV Manual', status: 'field_verification', next_action: 'field_verify', phone: null });
+    T.contacts = [...news.slice(0, 12), fv]; T.attempts = [];
+    T.dailyQueue = { date: today, target: 10, ids: [], dismissed: [] };
+    T.refreshDailyQueue();
+    T.dailyQueue.ids.push(fv.id); // simulate manual Add (queue may exceed target)
+    T.setDailyTarget(10);
+    check('manual field-verification kept, one new trimmed to fit', T.dailyQueue.ids.includes(fv.id) && T.dailyQueue.ids.length === 10, T.dailyQueue.ids.length);
+
+    // records untouched — target logic only adjusts queue membership
+    check('contacts/attempts arrays not modified', T.contacts.length === 13 && T.attempts.length === 0);
+  }
+
   console.log(`\n===== ${pass} passed, ${fail} failed =====`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error('HARNESS ERROR', e); process.exit(2); });
