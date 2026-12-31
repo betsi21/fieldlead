@@ -68,6 +68,7 @@
     <button class="btn" id="copyReport" disabled>Copy summary</button>
     <button class="btn soft" id="downloadDetailsCsv" disabled>Download visit CSV</button>
     <button class="btn" id="downloadSummaryCsv" disabled>Download summary CSV</button>
+    <button class="btn" id="printReport" disabled>Print / PDF</button>
   </div>
   <div style="padding:0 16px 16px"><div id="reportOutput" class="report-output">Choose a date and generate your daily sales report.</div></div>
 </section>
@@ -91,6 +92,8 @@
      <div class="field"><label for="cardsGiven">Which card did you give?</label><select id="cardsGiven"><option value="">Select</option><option>Kabana</option><option>Manova</option><option>Both</option><option>None</option></select></div>
      <div class="field"><label for="existingSystem">Existing system (optional)</label><input id="existingSystem" placeholder="System or process they use"></div>
      <div class="field"><label for="interest">Interest level</label><select id="interest"><option value="">Select</option><option>Interested</option><option>Maybe</option><option>Not interested</option></select></div>
+     <div class="field"><label for="visitOutcome">Visit outcome</label><select id="visitOutcome"><option value="">Select outcome</option><option>Existing system</option><option>Considering Manova</option><option>Internal consultation</option><option>Meeting scheduled</option><option>Not interested</option><option>Other</option></select></div>
+     <div class="field" id="visitOutcomeOtherWrap" style="display:none"><label for="visitOutcomeOther">Outcome details *</label><input id="visitOutcomeOther" placeholder="Describe the outcome"></div>
      <div class="field"><label for="priority">Your priority</label><select id="priority"><option>Medium</option><option>High</option><option>Low</option></select><small>Set this based on ideal-client fit.</small></div>
      <div class="field"><label for="nextStep">Next step</label><select id="nextStep"><option value="">Select next step</option><option>Phone call</option><option>In-person meeting</option><option>Demo day</option><option>Wait for them to call</option></select></div>
      <div class="field"><label for="followUp">Follow-up date and time</label><input id="followUp" type="datetime-local"></div>
