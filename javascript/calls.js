@@ -76,8 +76,17 @@ function fromLocalInput(v) { // interpret 'YYYY-MM-DDTHH:MM' as Addis Ababa loca
 const normText = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const digits = s => String(s || '').replace(/\D/g, '');
 function phonesMatch(a, b) {
-  const da = digits(a), dbb = digits(b);
+  let da = digits(a), dbb = digits(b);
   if (!da || !dbb) return false;
+  // normalize Ethiopian formats: +251… / 00251… / 09… local trunk all reduce
+  // to the national significant number so the same phone dedupes correctly
+  const nat = d => {
+    if (d.startsWith('00')) d = d.slice(2);
+    if (d.startsWith('251') && d.length >= 12) return d.slice(3);
+    if (d.startsWith('0') && d.length === 10) return d.slice(1);
+    return d;
+  };
+  da = nat(da); dbb = nat(dbb);
   if (da === dbb) return true;
   const [s, l] = da.length >= dbb.length ? [dbb, da] : [da, dbb];
   return s.length >= 7 && l.endsWith(s);
@@ -360,6 +369,11 @@ async function reconcileImportRows(cands, skipped = []) {
     res.updated++;
   }
   return res;
+}
+/* legacy entry point (referral contacts) — same reconcile path as imports */
+async function upsertContactRows(rows) {
+  const r = await reconcileImportRows(rows, []);
+  return { inserted: r.inserted, merged: r.updated };
 }
 /* Sync contacts that originated from Field Leads.
    Dedupe order: extra.lead_id (exact) → phone → building+contact.
